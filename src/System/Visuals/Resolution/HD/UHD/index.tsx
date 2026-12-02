@@ -14,7 +14,20 @@ export const UHDVisualsModule = {
   aspectRatio: 16 / 9,
   hdr: true,
   refreshRate: 120,
-  mipLevel: 3
+  mipLevel: 3,
+
+  virtualizeForBudget(maxPhysicalPixels: number = 230400): { width: number; height: number; virtualScale: number } {
+    const total = 3840 * 2160;
+    if (total <= maxPhysicalPixels) {
+      return { width: 3840, height: 2160, virtualScale: 1.0 };
+    }
+    const ratio = Math.sqrt(maxPhysicalPixels / total);
+    return {
+      width: Math.max(160, Math.floor(3840 * ratio)),
+      height: Math.max(90, Math.floor(2160 * ratio)),
+      virtualScale: ratio
+    };
+  }
 };
 
 export default UHDVisualsModule;

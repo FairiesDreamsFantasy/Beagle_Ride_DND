@@ -26,7 +26,13 @@ export * from './1024K/index';
 export * from './2048K/index';
 export * from './4096K/index';
 export * from './8192K/index';
+export { ResolutionEngine } from './Engine/index';
+export * from './ViewportScaler';
+export * from './PixelBudget';
 
+import { ResolutionEngine } from './Engine/index';
+import { ViewportScaler } from './ViewportScaler';
+import { PixelBudgetAllocator } from './PixelBudget';
 import { HighResolution } from './High/index';
 import { LowResolution } from './Low/index';
 import { HDVisualsModule } from './HD/index';
@@ -107,6 +113,9 @@ export const ResolutionModule = {
   current: 'RETRO_PIXEL',
   aspectRatio: '16:9',
   profiles: RESOLUTION_PROFILES,
+  Engine: ResolutionEngine,
+  ViewportScaler,
+  PixelBudget: PixelBudgetAllocator,
   tiers: [
     UltraLowResolution,
     VeryLowResolution,

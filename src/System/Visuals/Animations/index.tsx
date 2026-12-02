@@ -12,6 +12,9 @@ export * from './Geometry/index';
 export * from './Dot_Matrix/index';
 export * from './Monochrome/index';
 export * from './Engine/index';
+export * from './ColorSpace32';
+export * from './KeyframeInterpolator';
+export * from './Rasterizer32';
 
 import { VisualAnimation2D } from './2-D/index';
 import { VisualAnimation3D } from './3-D/index';
@@ -22,6 +25,9 @@ import { VisualAnimationGeometry } from './Geometry/index';
 import { VisualAnimationDotMatrix } from './Dot_Matrix/index';
 import { VisualAnimationMonochrome } from './Monochrome/index';
 import { VisualAnimationEngine } from './Engine/index';
+import { ColorSpace32 } from './ColorSpace32';
+import { KeyframeInterpolator } from './KeyframeInterpolator';
+import { Rasterizer32 } from './Rasterizer32';
 
 /**
  * Unified Visual Animations Registry.
@@ -37,7 +43,10 @@ export const VisualAnimations = {
   Geometry: VisualAnimationGeometry,
   DotMatrix: VisualAnimationDotMatrix,
   Monochrome: VisualAnimationMonochrome,
-  Engine: VisualAnimationEngine
+  Engine: VisualAnimationEngine,
+  ColorSpace32,
+  KeyframeInterpolator,
+  Rasterizer32
 };
 
 export default VisualAnimations;
