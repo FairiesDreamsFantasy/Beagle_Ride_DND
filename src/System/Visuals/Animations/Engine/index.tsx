@@ -14,6 +14,7 @@ import { CPPEngine } from "./Assembly/CPP/index";
 import { CSharpEngine } from "./Assembly/CSharp/index";
 import { WebAssemblyEngine } from "./Assembly/Web_Assembly/index";
 import { PythonEngine } from "./Python/index";
+import { AnimationEngineAssemblyKernels } from "./Assembly/index";
 
 export interface VisualMemoryProfile {
   width: number;
@@ -36,6 +37,7 @@ export const VisualAnimationEngine = {
   CSharp: CSharpEngine,
   WebAssembly: WebAssemblyEngine,
   Python: PythonEngine,
+  Assembly: AnimationEngineAssemblyKernels,
 
   computeMemoryProfile(width: number, height: number): VisualMemoryProfile {
     const safeW = Math.max(1, Math.floor(width));
