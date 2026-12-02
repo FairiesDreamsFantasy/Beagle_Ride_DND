@@ -4,5 +4,4 @@
 deployment:
   tasks:
     - /bin/mkdir -p /home/fairiesd/public_html/Arcade/Beagle_Ride_DND
-    - /bin/test -s Public/Beagle_Ride_DND/index.html && /bin/test -s Public/Beagle_Ride_DND/sw.js && /bin/test -s Public/Beagle_Ride_DND/Assets/JS/index.js && /bin/test -s Public/Beagle_Ride_DND/Assets/CSS/style.css
-    - /bin/cp -R Public/Beagle_Ride_DND/. /home/fairiesd/public_html/Arcade/Beagle_Ride_DND/
+    - /bin/cp -Rf Public/Beagle_Ride_DND/. /home/fairiesd/public_html/Arcade/Beagle_Ride_DND/

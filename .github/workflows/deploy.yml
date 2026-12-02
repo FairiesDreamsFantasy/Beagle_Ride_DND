@@ -37,7 +37,10 @@ jobs:
             test -s "$f" || { echo "Missing or empty critical file: $f"; exit 1; }
           done
           grep -q "base: './'" vite.config.ts || { echo "Configuration drift: vite.config.ts missing base: './'"; exit 1; }
+          grep -q "^deployment:" .cpanel.yml || { echo "Configuration drift: .cpanel.yml missing deployment key"; exit 1; }
+          grep -q "^  tasks:" .cpanel.yml || { echo "Configuration drift: .cpanel.yml missing tasks key"; exit 1; }
           grep -q "/home/fairiesd/public_html/Arcade/Beagle_Ride_DND" .cpanel.yml || { echo "Configuration drift: .cpanel.yml target path missing"; exit 1; }
+          grep -q "Public/Beagle_Ride_DND/" .cpanel.yml || { echo "Configuration drift: .cpanel.yml source path missing"; exit 1; }
           grep -q "Assets/JS/index.js" Public/Beagle_Ride_DND/index.html || { echo "Configuration drift: standalone index.html missing JS entry"; exit 1; }
           grep -q "Assets/CSS/style.css" Public/Beagle_Ride_DND/index.html || { echo "Configuration drift: standalone index.html missing CSS entry"; exit 1; }
 
