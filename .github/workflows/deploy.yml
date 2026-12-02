@@ -5,8 +5,11 @@ on:
   push:
     branches:
       - Stable
-      - main
   workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
@@ -18,6 +21,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -25,22 +30,60 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Verify Configuration & Script Integrity
+        run: |
+          set -euo pipefail
+          for f in package.json package-lock.json tsconfig.json vite.config.ts .cpanel.yml Public/Beagle_Ride_DND/index.html Public/Beagle_Ride_DND/sw.js; do
+            test -s "$f" || { echo "Missing or empty critical file: $f"; exit 1; }
+          done
+          grep -q "base: './'" vite.config.ts || { echo "Configuration drift: vite.config.ts missing base: './'"; exit 1; }
+          grep -q "/home/fairiesd/public_html/Arcade/Beagle_Ride_DND" .cpanel.yml || { echo "Configuration drift: .cpanel.yml target path missing"; exit 1; }
+          grep -q "Assets/JS/index.js" Public/Beagle_Ride_DND/index.html || { echo "Configuration drift: standalone index.html missing JS entry"; exit 1; }
+          grep -q "Assets/CSS/style.css" Public/Beagle_Ride_DND/index.html || { echo "Configuration drift: standalone index.html missing CSS entry"; exit 1; }
+
       - name: Install Dependencies
         run: npm ci
+
+      - name: Verify TypeScript Types
+        run: npm run lint
 
       - name: Build Standalone Bundle
         run: npm run build
 
-      - name: Verify Public Standalone Assets
+      - name: Verify & Sync Public Standalone Assets
         run: |
+          set -euo pipefail
+          js_files=(dist/assets/index-*.js)
+          css_files=(dist/assets/index-*.css)
+          test "${#js_files[@]}" -eq 1 || { echo "Expected exactly 1 JS entry bundle, found ${#js_files[@]}"; exit 1; }
+          test "${#css_files[@]}" -eq 1 || { echo "Expected exactly 1 CSS entry bundle, found ${#css_files[@]}"; exit 1; }
+          test -s "${js_files[0]}" || { echo "Built JS bundle is empty"; exit 1; }
+          test -s "${css_files[0]}" || { echo "Built CSS bundle is empty"; exit 1; }
+          test -s dist/index.html || { echo "Built dist/index.html is missing or empty"; exit 1; }
+
           mkdir -p Public/Beagle_Ride_DND/Assets/JS Public/Beagle_Ride_DND/Assets/CSS
-          cp -f dist/assets/*.js Public/Beagle_Ride_DND/Assets/JS/index.js || true
-          cp -f dist/assets/*.css Public/Beagle_Ride_DND/Assets/CSS/style.css || true
+          cp -f "${js_files[0]}" Public/Beagle_Ride_DND/Assets/JS/index.js
+          cp -f "${css_files[0]}" Public/Beagle_Ride_DND/Assets/CSS/style.css
+
+          js_src_hash=$(sha256sum "${js_files[0]}" | awk '{print $1}')
+          js_dst_hash=$(sha256sum Public/Beagle_Ride_DND/Assets/JS/index.js | awk '{print $1}')
+          css_src_hash=$(sha256sum "${css_files[0]}" | awk '{print $1}')
+          css_dst_hash=$(sha256sum Public/Beagle_Ride_DND/Assets/CSS/style.css | awk '{print $1}')
+
+          test "$js_src_hash" = "$js_dst_hash" || { echo "SHA-256 mismatch on standalone JS asset"; exit 1; }
+          test "$css_src_hash" = "$css_dst_hash" || { echo "SHA-256 mismatch on standalone CSS asset"; exit 1; }
+          echo "Verified standalone assets (JS SHA-256: $js_dst_hash, CSS SHA-256: $css_dst_hash)"
 
       - name: Commit and Push Built Assets
+        if: github.ref == 'refs/heads/Stable'
         run: |
+          set -euo pipefail
           git config --local user.email "info@fairiesdreamsfantasy.com"
           git config --local user.name "Fairies Dreams Fantasy"
-          git add Public/
-          git commit -m "Automated build: Sync standalone assets [skip ci]" || echo "No changes to commit"
-          git push origin HEAD || true
+          git add Public/Beagle_Ride_DND/Assets/JS/index.js Public/Beagle_Ride_DND/Assets/CSS/style.css
+          if ! git diff --cached --quiet; then
+            git commit -m "Automated build: Sync standalone assets [skip ci]"
+            git push origin HEAD:Stable
+          else
+            echo "Standalone assets already in sync — no commit needed."
+          fi
