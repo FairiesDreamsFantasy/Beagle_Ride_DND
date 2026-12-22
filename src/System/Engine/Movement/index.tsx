@@ -48,7 +48,30 @@ export const MovementEngine = {
    * Evaluates spatial room transitions, boundary limits, and CCD obstacle physics.
    */
   tryMove: (params: MovementAttemptParams): MovementAttemptResult => {
-    const { currentX, currentY, nextX, nextY, room, templeMaze } = params;
+    const out: MovementAttemptResult = { allowed: false, transition: null, rx: params.nextX, ry: params.nextY };
+    return MovementEngine.tryMoveInto(
+      out,
+      params.currentX,
+      params.currentY,
+      params.nextX,
+      params.nextY,
+      params.room,
+      params.templeMaze
+    );
+  },
+
+  /**
+   * Zero-allocation spatial movement, boundary, and CCD collision solver.
+   */
+  tryMoveInto: (
+    out: MovementAttemptResult,
+    currentX: number,
+    currentY: number,
+    nextX: number,
+    nextY: number,
+    room: 'FOYER' | 'GARDEN' | 'PORCH' | 'TEMPLE',
+    templeMaze: TempleMazeData
+  ): MovementAttemptResult => {
     const currentRoomData = WorldRegistry.rooms[room];
     const currentSizeX = currentRoomData.width;
     const currentSizeY = currentRoomData.height;
@@ -57,7 +80,6 @@ export const MovementEngine = {
     const wallMargin = 12;
 
     if (room === 'TEMPLE') {
-      // Continuous Collision Detection (CCD) ray-marching across stone masonry walls
       const distSq = GeometryModule.distanceSq2D(currentX, currentY, nextX, nextY);
       const steps = distSq > 0 ? Math.max(1, Math.ceil(Math.sqrt(distSq) / 0.35)) : 1;
       const invSteps = 1.0 / steps;
@@ -67,59 +89,91 @@ export const MovementEngine = {
       for (let s = 1; s <= steps; s++) {
         const t = s * invSteps;
         if (isTempleWallAt(currentX + deltaX * t, currentY + deltaY * t, templeMaze)) {
-          return { allowed: false, transition: null, rx: nextX, ry: nextY };
+          out.allowed = false;
+          out.transition = null;
+          out.rx = nextX;
+          out.ry = nextY;
+          return out;
         }
       }
 
-      // Temple exit gate centered on North end (doorCenterX ± doorHalfWidth, Y < 12)
       if (nextY < wallMargin && nextX >= doorMinX && nextX <= doorMaxX) {
-        return {
-          allowed: true,
-          transition: 'PORCH',
-          rx: WorldRegistry.rooms.PORCH.doorCenterX,
-          ry: WorldRegistry.rooms.PORCH.height - 15
-        };
+        out.allowed = true;
+        out.transition = 'PORCH';
+        out.rx = WorldRegistry.rooms.PORCH.doorCenterX;
+        out.ry = WorldRegistry.rooms.PORCH.height - 15;
+        return out;
       }
 
-      // Boundary check for Temple of Hayana (12ft safety margin)
       if (nextX >= wallMargin && nextX <= currentSizeX - wallMargin && nextY >= wallMargin && nextY <= currentSizeY - wallMargin) {
-        return { allowed: true, transition: null, rx: nextX, ry: nextY };
+        out.allowed = true;
+        out.transition = null;
+        out.rx = nextX;
+        out.ry = nextY;
+        return out;
       }
-      return { allowed: false, transition: null, rx: nextX, ry: nextY };
+      out.allowed = false;
+      out.transition = null;
+      out.rx = nextX;
+      out.ry = nextY;
+      return out;
     }
 
-    // Normal bounds within the active room
     if (nextX >= wallMargin && nextX <= currentSizeX - wallMargin && nextY >= wallMargin && nextY <= currentSizeY - wallMargin) {
-      return { allowed: true, transition: null, rx: nextX, ry: nextY };
+      out.allowed = true;
+      out.transition = null;
+      out.rx = nextX;
+      out.ry = nextY;
+      return out;
     }
 
-    // Centered north/south doors (doorCenterX ± doorHalfWidth from WorldRegistry)
     if (nextX >= doorMinX && nextX <= doorMaxX) {
-      // FOYER Transitions
       if (room === 'FOYER') {
         if (nextY < wallMargin) {
-          return { allowed: true, transition: 'GARDEN', rx: nextX, ry: WorldRegistry.rooms.GARDEN.height - 15 };
+          out.allowed = true;
+          out.transition = 'GARDEN';
+          out.rx = nextX;
+          out.ry = WorldRegistry.rooms.GARDEN.height - 15;
+          return out;
         }
         if (nextY > currentSizeY - wallMargin) {
-          return { allowed: true, transition: 'PORCH', rx: nextX, ry: 15 };
+          out.allowed = true;
+          out.transition = 'PORCH';
+          out.rx = nextX;
+          out.ry = 15;
+          return out;
         }
       }
-      // GARDEN Transitions (Garden is North of Foyer, south gate goes to Foyer north)
       if (room === 'GARDEN' && nextY > currentSizeY - wallMargin) {
-        return { allowed: true, transition: 'FOYER', rx: nextX, ry: 15 };
+        out.allowed = true;
+        out.transition = 'FOYER';
+        out.rx = nextX;
+        out.ry = 15;
+        return out;
       }
-      // PORCH Transitions (Porch is South of Foyer, north gate goes to Foyer south, south gate goes to Temple)
       if (room === 'PORCH') {
         if (nextY < wallMargin) {
-          return { allowed: true, transition: 'FOYER', rx: nextX, ry: WorldRegistry.rooms.FOYER.height - 15 };
+          out.allowed = true;
+          out.transition = 'FOYER';
+          out.rx = nextX;
+          out.ry = WorldRegistry.rooms.FOYER.height - 15;
+          return out;
         }
         if (nextY > currentSizeY - wallMargin) {
-          return { allowed: true, transition: 'TEMPLE', rx: WorldRegistry.rooms.TEMPLE.doorCenterX, ry: 15 };
+          out.allowed = true;
+          out.transition = 'TEMPLE';
+          out.rx = WorldRegistry.rooms.TEMPLE.doorCenterX;
+          out.ry = 15;
+          return out;
         }
       }
     }
 
-    return { allowed: false, transition: null, rx: nextX, ry: nextY };
+    out.allowed = false;
+    out.transition = null;
+    out.rx = nextX;
+    out.ry = nextY;
+    return out;
   }
 };
 

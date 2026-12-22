@@ -41,26 +41,32 @@ export const PhysicsEngine = {
    * Normalized by dtScale (1.0 = 1/60s) using exact constant-acceleration integration.
    */
   evaluateJumpArc: (currentZ: number, velocity: number, gravity: number, dtScale: number = 1.0): JumpArcResult => {
+    const out: JumpArcResult = { nextZ: 0, nextVelocity: 0, hasLanded: false };
+    return PhysicsEngine.evaluateJumpArcInto(out, currentZ, velocity, gravity, dtScale);
+  },
+
+  evaluateJumpArcInto: (out: JumpArcResult, currentZ: number, velocity: number, gravity: number, dtScale: number = 1.0): JumpArcResult => {
     if (currentZ <= 0 && velocity <= 0) {
-      return { nextZ: 0, nextVelocity: 0, hasLanded: false };
+      out.nextZ = 0;
+      out.nextVelocity = 0;
+      out.hasLanded = false;
+      return out;
     }
 
     const nextVelocity = velocity - gravity * dtScale;
     const nextZ = currentZ + (velocity + nextVelocity) * 0.5 * dtScale;
 
     if (nextZ <= 0) {
-      return {
-        nextZ: 0,
-        nextVelocity: 0,
-        hasLanded: true
-      };
+      out.nextZ = 0;
+      out.nextVelocity = 0;
+      out.hasLanded = true;
+      return out;
     }
 
-    return {
-      nextZ,
-      nextVelocity,
-      hasLanded: false
-    };
+    out.nextZ = nextZ;
+    out.nextVelocity = nextVelocity;
+    out.hasLanded = false;
+    return out;
   },
 
   /**
@@ -91,6 +97,17 @@ export const PhysicsEngine = {
    * - Gallop: 400ms rhythm (0.19635 radian increment, 24 frames/cycle at 60fps).
    */
   evaluateStride: (currentBobFrame: number, isGalloping: boolean, dtScale: number = 1.0): StrideEvaluationResult => {
+    const out: StrideEvaluationResult = {
+      nextBobFrame: 0,
+      walkBob: 0,
+      isStepTransition: false,
+      isLeftFoot: false,
+      gallopCycleAdvanced: false
+    };
+    return PhysicsEngine.evaluateStrideInto(out, currentBobFrame, isGalloping, dtScale);
+  },
+
+  evaluateStrideInto: (out: StrideEvaluationResult, currentBobFrame: number, isGalloping: boolean, dtScale: number = 1.0): StrideEvaluationResult => {
     const bobIncrement = (isGalloping ? 0.19635 : 0.22) * dtScale;
     const nextBobFrame = currentBobFrame + bobIncrement;
     const walkBob = TrigLUT.sinInterpolated(nextBobFrame * RAD_TO_DEG) * (isGalloping ? 2.5 : 1.5);
@@ -114,13 +131,12 @@ export const PhysicsEngine = {
       }
     }
 
-    return {
-      nextBobFrame,
-      walkBob,
-      isStepTransition,
-      isLeftFoot,
-      gallopCycleAdvanced
-    };
+    out.nextBobFrame = nextBobFrame;
+    out.walkBob = walkBob;
+    out.isStepTransition = isStepTransition;
+    out.isLeftFoot = isLeftFoot;
+    out.gallopCycleAdvanced = gallopCycleAdvanced;
+    return out;
   },
 
   /**

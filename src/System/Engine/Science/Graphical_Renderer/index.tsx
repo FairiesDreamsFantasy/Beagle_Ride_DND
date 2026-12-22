@@ -4,17 +4,16 @@
  */
 
 export * from './General/index';
-export * from './RendererWorker';
+export type { WorkerScanlineParams } from './RendererWorker';
 
 import { TrigLUT } from '../../Mathematics/LUT/Trig';
-import { ReciprocalDyLUT, RECIPROCAL_LUT_SIZE, FogVisibilityLUT, FOG_LUT_SIZE } from '../../Mathematics/LUT/Shading';
-import { GeometryModule } from '../../Mathematics/Geometry/index';
+import { ReciprocalDyLUT, RECIPROCAL_LUT_SIZE, FogVisibilityLUT, FOG_LUT_SIZE, DaylightSky32LUT, ShadingColor32LUT } from '../../Mathematics/LUT/Shading';
 import { VisualAnimation3D, ScanlineAffineStepping } from '../../../Visuals/Animations/3-D/index';
 import { WorldRegistry } from '../../../Registry/Building_Blocks/World/index';
 import { BlockTexturePalette } from '../../../Building_Blocks/index';
 import { Foyer, Garden, FrontPorch, type GardenScanlineRunCache } from '../../../../House/index';
 import { TempleOfHayana, type TempleScanlineRunCache } from '../../../../Levels/Temple_Of_Hayana/index';
-import { isTempleWallAt, type TempleMazeData } from '../../../UI/Play_Area/templeMaze';
+import { type TempleMazeData } from '../../../UI/Play_Area/templeMaze';
 
 export interface PerspectiveScanlineParameters {
   renderWidth: number;
@@ -51,7 +50,10 @@ const INV_80 = 1 / 80;
 const INV_20 = 1 / 20;
 const INV_10 = 1 / 10;
 const INV_15 = 1 / 15;
+const INV_9 = 1 / 9;
 const INV_120 = 1 / 120;
+const TEMPLE_H_WALL_BIT = 1;
+const TEMPLE_V_WALL_BIT = 2;
 
 const FOYER_SPECS = WorldRegistry.rooms.FOYER;
 const GARDEN_SPECS = WorldRegistry.rooms.GARDEN;
@@ -60,15 +62,18 @@ const DOOR_MIN_X = FOYER_SPECS.doorCenterX - FOYER_SPECS.doorHalfWidth;
 const DOOR_MAX_X = FOYER_SPECS.doorCenterX + FOYER_SPECS.doorHalfWidth;
 
 // Pre-allocated zero-GC scratch structures owned by GraphicalRendererEngine
+const INVALID_TILE_SENTINEL = 0x1fffffff;
 const scanlineScratch: ScanlineAffineStepping = { startRx: 0, startRy: 0, stepX: 0, stepY: 0, isFloor: false, distance: 0 };
+const gardenRunColorU32 = new Uint32Array([BlockTexturePalette.GARDEN_GRASS_PRIMARY]);
+const templeRunColorU32 = new Uint32Array([BlockTexturePalette.TEMPLE_WALL_GRANITE]);
 const gardenRunCache: GardenScanlineRunCache = {
-  lastTx: 0x7fffffff,
-  lastTy: 0x7fffffff,
+  lastTx: INVALID_TILE_SENTINEL,
+  lastTy: INVALID_TILE_SENTINEL,
   lastFloorColor32: BlockTexturePalette.GARDEN_GRASS_PRIMARY
 };
 const templeRunCache: TempleScanlineRunCache = {
-  lastStoneX: 0x7fffffff,
-  lastStoneY: 0x7fffffff,
+  lastStoneX: INVALID_TILE_SENTINEL,
+  lastStoneY: INVALID_TILE_SENTINEL,
   lastWallColor32: BlockTexturePalette.TEMPLE_WALL_GRANITE
 };
 
@@ -264,54 +269,103 @@ export const GraphicalRendererEngine = {
         fogBWeighted = fogB * fogInv256;
       }
 
+      const templeBits = templeMaze.wallBits;
+      const templeStride = templeMaze.stride;
+      const skyIdx = ((sy / safeHorizon) * 255) | 0;
+      const clampedSkyIdx = skyIdx < 0 ? 0 : (skyIdx > 255 ? 255 : skyIdx);
+
       if (room === 'FOYER') {
         const foyerW = FOYER_SPECS.width;
         const foyerH = FOYER_SPECS.height;
-        const lintelColor32 = sy > horizon - gardenLintelDrop ? COL_FOYER_NORTH_LINTEL : COL_WALL_BASE_DARK;
-        for (let sx = 0; sx < renderWidth; sx++) {
-          let color32: number;
-          if (rx < 0 || rx > foyerW || ry < 0 || ry > foyerH) {
-            const isDoorGap = rx >= DOOR_MIN_X && rx <= DOOR_MAX_X;
-            if (ry < 0 && isDoorGap) {
-              color32 = isFloor
-                ? (((((rx * INV_20) | 0) + ((ry * INV_20) | 0)) & 1) === 0 ? COL_GARDEN_GRASS_PRIMARY : COL_GARDEN_GRASS_ALT)
-                : lintelColor32;
-            } else if (ry > foyerH && isDoorGap) {
-              color32 = isFloor
-                ? ((((ry - foyerH) * INV_10) | 0) & 1) === 0 ? COL_PORCH_PLANK_LIGHT : COL_PORCH_PLANK_DARK
-                : COL_WALL_BASE_DARK;
-            } else {
-              const mx = rx % 15;
-              const my = ry % 15;
-              color32 = ((mx < 0 ? -mx : mx) < 0.6 || (my < 0 ? -my : my) < 0.6) ? COL_WALL_GROUT_DARK : COL_WALL_BASE_DARK;
+        const endRx = rx + stepX * (renderWidth - 1);
+        const endRy = ry + stepY * (renderWidth - 1);
+        const rowInsideFoyer =
+          rx >= 0 && rx <= foyerW && ry >= 0 && ry <= foyerH &&
+          endRx >= 0 && endRx <= foyerW && endRy >= 0 && endRy <= foyerH;
+
+        if (rowInsideFoyer) {
+          if (isFloor) {
+            for (let sx = 0; sx < renderWidth; sx++) {
+              const tx = (rx * INV_40) | 0;
+              const ty = (ry * INV_40) | 0;
+              const isBlueTile = ((tx + ty) & 1) === 0;
+              const isSeam = (rx - tx * 40) < 1.2 || (ry - ty * 40) < 1.2;
+              let color32 = isBlueTile
+                ? (isSeam ? COL_FOYER_TILE_BLUE_BEVEL : COL_FOYER_TILE_BLUE)
+                : (isSeam ? COL_FOYER_TILE_GREEN_BEVEL : COL_FOYER_TILE_GREEN);
+              if (applyRowFog) {
+                const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
+                const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
+                const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
+                color32 = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
+              }
+              data32[rowOffset + sx] = color32;
+              rx += stepX;
+              ry += stepY;
             }
-          } else if (isFloor) {
-            const tx = (rx * INV_40) | 0;
-            const ty = (ry * INV_40) | 0;
-            const isBlueTile = ((tx + ty) & 1) === 0;
-            const isSeam = (rx - tx * 40) < 1.2 || (ry - ty * 40) < 1.2;
-            color32 = isBlueTile
-              ? (isSeam ? COL_FOYER_TILE_BLUE_BEVEL : COL_FOYER_TILE_BLUE)
-              : (isSeam ? COL_FOYER_TILE_GREEN_BEVEL : COL_FOYER_TILE_GREEN);
           } else {
-            color32 = (((((rx * INV_80) | 0) + ((ry * INV_80) | 0)) & 1) === 0)
-              ? COL_FOYER_CEILING_LIGHT
-              : COL_FOYER_CEILING_ALT;
+            for (let sx = 0; sx < renderWidth; sx++) {
+              let color32 = (((((rx * INV_80) | 0) + ((ry * INV_80) | 0)) & 1) === 0)
+                ? COL_FOYER_CEILING_LIGHT
+                : COL_FOYER_CEILING_ALT;
+              if (applyRowFog) {
+                const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
+                const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
+                const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
+                color32 = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
+              }
+              data32[rowOffset + sx] = color32;
+              rx += stepX;
+              ry += stepY;
+            }
           }
-          if (applyRowFog) {
-            const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
-            const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
-            const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
-            color32 = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
+        } else {
+          const lintelColor32 = sy > horizon - gardenLintelDrop ? COL_FOYER_NORTH_LINTEL : COL_WALL_BASE_DARK;
+          for (let sx = 0; sx < renderWidth; sx++) {
+            let color32: number;
+            if (rx < 0 || rx > foyerW || ry < 0 || ry > foyerH) {
+              const isDoorGap = rx >= DOOR_MIN_X && rx <= DOOR_MAX_X;
+              if (ry < 0 && isDoorGap) {
+                color32 = isFloor
+                  ? (((((rx * INV_20) | 0) + ((ry * INV_20) | 0)) & 1) === 0 ? COL_GARDEN_GRASS_PRIMARY : COL_GARDEN_GRASS_ALT)
+                  : lintelColor32;
+              } else if (ry > foyerH && isDoorGap) {
+                color32 = isFloor
+                  ? ((((ry - foyerH) * INV_10) | 0) & 1) === 0 ? COL_PORCH_PLANK_LIGHT : COL_PORCH_PLANK_DARK
+                  : COL_WALL_BASE_DARK;
+              } else {
+                const mx = rx - Math.floor(rx * INV_15) * 15;
+                const my = ry - Math.floor(ry * INV_15) * 15;
+                color32 = (mx < 0.6 || mx > 14.4 || my < 0.6 || my > 14.4) ? COL_WALL_GROUT_DARK : COL_WALL_BASE_DARK;
+              }
+            } else if (isFloor) {
+              const tx = (rx * INV_40) | 0;
+              const ty = (ry * INV_40) | 0;
+              const isBlueTile = ((tx + ty) & 1) === 0;
+              const isSeam = (rx - tx * 40) < 1.2 || (ry - ty * 40) < 1.2;
+              color32 = isBlueTile
+                ? (isSeam ? COL_FOYER_TILE_BLUE_BEVEL : COL_FOYER_TILE_BLUE)
+                : (isSeam ? COL_FOYER_TILE_GREEN_BEVEL : COL_FOYER_TILE_GREEN);
+            } else {
+              color32 = (((((rx * INV_80) | 0) + ((ry * INV_80) | 0)) & 1) === 0)
+                ? COL_FOYER_CEILING_LIGHT
+                : COL_FOYER_CEILING_ALT;
+            }
+            if (applyRowFog) {
+              const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
+              const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
+              const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
+              color32 = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
+            }
+            data32[rowOffset + sx] = color32;
+            rx += stepX;
+            ry += stepY;
           }
-          data32[rowOffset + sx] = color32;
-          rx += stepX;
-          ry += stepY;
         }
       } else if (room === 'GARDEN') {
         const gardenW = GARDEN_SPECS.width;
         const gardenH = GARDEN_SPECS.height;
-        const rowGardenSky32 = !isFloor ? Garden.computeSkyRowColor32(sy, safeHorizon) : 0;
+        const rowGardenSky32 = !isFloor ? DaylightSky32LUT[clampedSkyIdx] : 0;
         if (!isFloor && !applyRowFog) {
           const endRx = rx + stepX * (renderWidth - 1);
           const endRy = ry + stepY * (renderWidth - 1);
@@ -323,8 +377,9 @@ export const GraphicalRendererEngine = {
             continue;
           }
         }
-        gardenRunCache.lastTx = 0x7fffffff;
-        gardenRunCache.lastTy = 0x7fffffff;
+        let lastGardenTx = INVALID_TILE_SENTINEL;
+        let lastGardenTy = INVALID_TILE_SENTINEL;
+        let currentGrassColor32: number = COL_GARDEN_GRASS_PRIMARY;
         for (let sx = 0; sx < renderWidth; sx++) {
           let color32: number;
           if (rx < 0 || rx > gardenW || ry < 0 || ry > gardenH) {
@@ -342,21 +397,23 @@ export const GraphicalRendererEngine = {
           } else {
             const tx = (rx * INV_20) | 0;
             const ty = (ry * INV_20) | 0;
-            if (tx !== gardenRunCache.lastTx || ty !== gardenRunCache.lastTy) {
-              gardenRunCache.lastTx = tx;
-              gardenRunCache.lastTy = ty;
-              const hashFrac = GeometryModule.spatialHash2D(tx, ty);
-              if (hashFrac < 0.05) {
-                gardenRunCache.lastFloorColor32 = hashFrac < 0.025
+            if (tx !== lastGardenTx || ty !== lastGardenTy) {
+              lastGardenTx = tx;
+              lastGardenTy = ty;
+              let h = (Math.imul(tx, 73856093) ^ Math.imul(ty, 19349663)) | 0;
+              h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) | 0;
+              const hu = (h ^ (h >>> 16)) >>> 0;
+              if (hu < 214748365) { // < 0.05 * 2^32
+                currentGrassColor32 = hu < 107374182 // < 0.025 * 2^32
                   ? COL_GARDEN_FLOWER_MAGENTA
                   : COL_GARDEN_FLOWER_GOLD;
               } else {
-                gardenRunCache.lastFloorColor32 = ((tx + ty) & 1) === 0
+                currentGrassColor32 = ((tx + ty) & 1) === 0
                   ? COL_GARDEN_GRASS_PRIMARY
                   : COL_GARDEN_GRASS_ALT;
               }
             }
-            color32 = gardenRunCache.lastFloorColor32;
+            color32 = currentGrassColor32;
           }
           if (applyRowFog) {
             const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
@@ -368,12 +425,39 @@ export const GraphicalRendererEngine = {
           rx += stepX;
           ry += stepY;
         }
+        gardenRunCache.lastTx = lastGardenTx;
+        gardenRunCache.lastTy = lastGardenTy;
+        gardenRunColorU32[0] = currentGrassColor32;
       } else if (room === 'TEMPLE') {
-        templeRunCache.lastStoneX = 0x7fffffff;
-        templeRunCache.lastStoneY = 0x7fffffff;
+        templeRunCache.lastStoneX = INVALID_TILE_SENTINEL;
+        templeRunCache.lastStoneY = INVALID_TILE_SENTINEL;
         for (let sx = 0; sx < renderWidth; sx++) {
+          let isWall = false;
+          if (rx < 0 || rx >= 1998 || ry < 0 || ry >= 1998) {
+            isWall = true;
+          } else {
+            const cx = (rx * INV_9) | 0;
+            const cy = (ry * INV_9) | 0;
+            const fx = rx - cx * 9;
+            const fy = ry - cy * 9;
+            if (fx < 1.0 || fy < 1.0) {
+              const idx = cy * templeStride + cx;
+              const cellBits = templeBits[idx];
+              if (fx < 1.0 && fy < 1.0) {
+                isWall =
+                  (cellBits & (TEMPLE_H_WALL_BIT | TEMPLE_V_WALL_BIT)) !== 0 ||
+                  (cx > 0 && (templeBits[idx - 1] & TEMPLE_H_WALL_BIT) !== 0) ||
+                  (cy > 0 && (templeBits[idx - templeStride] & TEMPLE_V_WALL_BIT) !== 0);
+              } else if (fy < 1.0 && (cellBits & TEMPLE_H_WALL_BIT) !== 0) {
+                isWall = true;
+              } else if (fx < 1.0 && (cellBits & TEMPLE_V_WALL_BIT) !== 0) {
+                isWall = true;
+              }
+            }
+          }
+
           let color32: number;
-          if (isTempleWallAt(rx, ry, templeMaze)) {
+          if (isWall) {
             const stoneX = Math.floor(rx * INV_15);
             const stoneY = Math.floor(ry * INV_15);
             const mx = rx - stoneX * 15;
@@ -384,16 +468,18 @@ export const GraphicalRendererEngine = {
               if (stoneX !== templeRunCache.lastStoneX || stoneY !== templeRunCache.lastStoneY) {
                 templeRunCache.lastStoneX = stoneX;
                 templeRunCache.lastStoneY = stoneY;
-                const seedFrac = GeometryModule.spatialHash2D(stoneX, stoneY);
-                if (seedFrac < 0.15) {
-                  templeRunCache.lastWallColor32 = COL_TEMPLE_WALL_MOSS;
-                } else if (seedFrac < 0.5) {
-                  templeRunCache.lastWallColor32 = COL_TEMPLE_WALL_SLATE;
+                let h = (Math.imul(stoneX, 73856093) ^ Math.imul(stoneY, 19349663)) | 0;
+                h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) | 0;
+                const hu = (h ^ (h >>> 16)) >>> 0;
+                if (hu < 644245094) { // < 0.15 * 2^32
+                  templeRunColorU32[0] = COL_TEMPLE_WALL_MOSS;
+                } else if (hu < 2147483648) { // < 0.50 * 2^32
+                  templeRunColorU32[0] = COL_TEMPLE_WALL_SLATE;
                 } else {
-                  templeRunCache.lastWallColor32 = COL_TEMPLE_WALL_GRANITE;
+                  templeRunColorU32[0] = COL_TEMPLE_WALL_GRANITE;
                 }
               }
-              color32 = templeRunCache.lastWallColor32;
+              color32 = templeRunColorU32[0];
             }
           } else if (isFloor) {
             const tx = (rx * INV_20) | 0;
@@ -429,7 +515,7 @@ export const GraphicalRendererEngine = {
       } else {
         const porchW = PORCH_SPECS.width;
         const porchH = PORCH_SPECS.height;
-        const rowPorchSky32 = !isFloor ? FrontPorch.computeTwilightSkyRowColor32(sy, safeHorizon) : 0;
+        const rowPorchSky32 = !isFloor ? ShadingColor32LUT[clampedSkyIdx] : 0;
         const gateLintelColor32 = sy > horizon - gateLintelDrop ? COL_TEMPLE_GATE_LINTEL : COL_WALL_BASE_DARK;
         for (let sx = 0; sx < renderWidth; sx++) {
           let color32: number;
@@ -444,12 +530,12 @@ export const GraphicalRendererEngine = {
                 ? (((((rx * INV_20) | 0) + ((ry * INV_20) | 0)) & 1) === 0 ? COL_TEMPLE_FLOOR_LIGHT : COL_TEMPLE_FLOOR_DARK)
                 : gateLintelColor32;
             } else {
-              const colMod = rx % 160;
-              if ((colMod < 0 ? -colMod : colMod) < 12) {
+              const colMod = rx - Math.floor(rx * (1 / 160)) * 160;
+              if (colMod < 12 || colMod > 148) {
                 color32 = COL_PORCH_COLUMN_WHITE;
               } else {
-                const railMod = rx % 15;
-                if ((railMod < 0 ? -railMod : railMod) < 1.2) {
+                const railMod = rx - Math.floor(rx * INV_15) * 15;
+                if (railMod < 1.2 || railMod > 13.8) {
                   color32 = COL_PORCH_RAILING_DARK;
                 } else {
                   color32 = isFloor ? COL_PORCH_LAWN_SURROUND : rowPorchSky32;
@@ -460,7 +546,7 @@ export const GraphicalRendererEngine = {
             color32 = (((ry * INV_10) | 0) & 1) === 0 ? COL_PORCH_PLANK_LIGHT : COL_PORCH_PLANK_DARK;
           } else {
             const dyLantern = ry - 100;
-            const dxLantern = (rx % 120) - 60;
+            const dxLantern = (rx - Math.floor(rx * INV_120) * 120) - 60;
             if (
               (((rx * INV_120) | 0) & 1) === 0 &&
               (dyLantern < 0 ? -dyLantern : dyLantern) < 10 &&

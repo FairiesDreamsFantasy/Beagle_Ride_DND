@@ -23,10 +23,15 @@ export const GeometryModule = {
     const sy = containerH / refH;
     return sx < sy ? sx : sy;
   },
+  spatialHash2DU32: (tx: number, ty: number): number => {
+    let h = (Math.imul(tx | 0, 73856093) ^ Math.imul(ty | 0, 19349663)) | 0;
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) | 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  },
   spatialHash2D: (tx: number, ty: number): number => {
     // Deterministic integer XOR-prime spatial hash normalized to [0, 1) without Math.sin
-    let h = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
-    h = ((h ^ (h >>> 16)) * 0x45d9f3b) >>> 0;
+    let h = (Math.imul(tx | 0, 73856093) ^ Math.imul(ty | 0, 19349663)) | 0;
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) | 0;
     h = (h ^ (h >>> 16)) >>> 0;
     return h / 4294967296;
   }

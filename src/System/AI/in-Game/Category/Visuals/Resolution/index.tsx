@@ -81,8 +81,13 @@ export const InGameAIVisualResolutionEngine = {
     maxPhysicalPixels: number = 230400
   ) {
     let best = RESOLUTION_AI_EVALUATORS[0].evaluateTelemetry(frameTimeMs, containerWidth, containerHeight, maxPhysicalPixels);
+    const pixelThreshold = Math.max(129600, maxPhysicalPixels * 4);
     for (let i = 1; i < RESOLUTION_AI_EVALUATORS.length; i++) {
-      const candidate = RESOLUTION_AI_EVALUATORS[i].evaluateTelemetry(frameTimeMs, containerWidth, containerHeight, maxPhysicalPixels);
+      const evaluator = RESOLUTION_AI_EVALUATORS[i];
+      if (evaluator.spec.width * evaluator.spec.height > pixelThreshold) {
+        continue;
+      }
+      const candidate = evaluator.evaluateTelemetry(frameTimeMs, containerWidth, containerHeight, maxPhysicalPixels);
       if (candidate.suitabilityScore > best.suitabilityScore) {
         best = candidate;
       }

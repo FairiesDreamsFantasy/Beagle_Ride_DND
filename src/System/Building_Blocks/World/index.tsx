@@ -8,7 +8,7 @@
  */
 
 export * from './Sky/index';
-import { BlockAnimationColorPalette } from '../Animations/Color_Palette/index';
+import { DaylightSky32LUT } from '../../Engine/Mathematics/LUT/Shading';
 
 export const WorldPhysics = {
   mass: 1.0,
@@ -18,15 +18,12 @@ export const WorldPhysics = {
   getPhysicalProperties: () => ({ mass: 1.0, friction: 0.5, collisionOpacity: 1.0 }),
 
   /**
-   * Evaluates daytime Garden cerulean sky scanline gradient color (constant per scanline row sy).
+   * Evaluates daytime Garden cerulean sky scanline gradient color via precomputed Uint32 LUT (zero allocations).
    */
   evaluateDaylightSkyColor32(sy: number, safeHorizon: number): number {
-    const rawFactor = sy / safeHorizon;
-    const skyFactor = rawFactor < 0 ? 0 : (rawFactor > 1 ? 1 : rawFactor);
-    const r = (100 + 140 * skyFactor) | 0;
-    const g = (140 + 90 * skyFactor) | 0;
-    const b = (220 + 35 * skyFactor) | 0;
-    return BlockAnimationColorPalette.pack32(r, g, b, 255);
+    const rawIdx = ((sy / (safeHorizon === 0 ? 1 : safeHorizon)) * 255) | 0;
+    const skyIndex = rawIdx < 0 ? 0 : (rawIdx > 255 ? 255 : rawIdx);
+    return DaylightSky32LUT[skyIndex];
   }
 };
 

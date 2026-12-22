@@ -3,11 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { 
-  Compass as CompassIcon, 
-  Sparkles, 
-  MapPin, 
+import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Sparkles,
   Dog,
   Keyboard
 } from 'lucide-react';
@@ -18,8 +16,8 @@ import { BeagleRegistry, CharacterInteractionEngine } from '../../Registry/Chara
 import { RiderRegistry } from '../../Registry/Character/Rider/index';
 import { GameConfig } from '../../Registry/Config/index';
 import { TrigLUT } from '../../Engine/Mathematics/LUT/Trig';
-import { MovementEngine } from '../../Engine/index';
-import { PhysicsEngine } from '../../Engine/Science/Physics/index';
+import { MovementEngine, type MovementAttemptResult } from '../../Engine/index';
+import { PhysicsEngine, type JumpArcResult, type StrideEvaluationResult } from '../../Engine/Science/Physics/index';
 import { GraphicalRendererEngine } from '../../Engine/Science/Graphical_Renderer/index';
 import { accessibilityGeneral } from '../../Accessibility/index';
 import { WorldRegistry } from '../../Registry/Building_Blocks/World/index';
@@ -34,6 +32,14 @@ import { VisualAnimationGeometry } from '../../Visuals/Animations/Geometry/index
 import { VisualAnimationEngine } from '../../Visuals/Animations/Engine/index';
 import { VisualAnimationColorPalette } from '../../Visuals/Animations/Color_Palette/index';
 import { InGameAIVisualsEngine, type VisualAIState } from '../../AI/in-Game/Category/Visuals/index';
+import {
+  PlayAreaTelemetryChannel,
+  HeaderCompassDial,
+  CompassStrip,
+  TelemetryHud
+} from './PlayAreaHud';
+
+const EMPTY_TEMPLE_MAZE: TempleMazeData = { wallBits: new Uint8Array(1), stride: 1 };
 
 const FOV_SCALE = 130;
 const VIRTUAL_WIDTH = 320;
@@ -74,6 +80,8 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     const specs = getBeagleSpecsById(state.selectedBeagle);
     const res = CharacterInteractionEngine.evaluateBark(specs);
     state.barkTimer = res.durationFrames;
+    lastInputTimeRef.current = performance.now();
+    wakeLoopRef.current?.();
     soundEngine.playSfx(res.sfxId, state.room === 'TEMPLE' ? 'TEMPLE' : (state.room === 'FOYER' ? 'HALLWAY' : 'NONE'), state.room, res.pitchModifier);
     if (state.settings.barkNotificationsEnabled) {
       speak(res.text);
@@ -86,6 +94,9 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     state.handState = 'PETTING';
     const res = CharacterInteractionEngine.evaluatePetting(specs);
     state.petTimer = res.durationFrames;
+    lastInputTimeRef.current = performance.now();
+    cpuUnit.schedule(syncUiState);
+    wakeLoopRef.current?.();
     soundEngine.playSfx(res.sfxId, state.room === 'TEMPLE' ? 'TEMPLE' : (state.room === 'FOYER' ? 'HALLWAY' : 'NONE'), state.room, res.pitchMultiplier);
     if (state.settings.pettingDescriptionsEnabled) {
       speak(res.text);
@@ -97,6 +108,9 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     const specs = getBeagleSpecsById(state.selectedBeagle);
     const res = CharacterInteractionEngine.evaluateCollarGrasp(specs, state.handState);
     state.handState = res.nextHandState;
+    lastInputTimeRef.current = performance.now();
+    cpuUnit.schedule(syncUiState);
+    wakeLoopRef.current?.();
     soundEngine.playSfx(res.sfxId, state.room === 'TEMPLE' ? 'TEMPLE' : (state.room === 'FOYER' ? 'HALLWAY' : 'NONE'), state.room);
     if (state.settings.collarGraspDescriptionsEnabled) {
       speak(res.text);
@@ -107,6 +121,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const viewportSizeRef = useRef<{ width: number; height: number }>({ width: 640, height: 360 });
   const lastInputTimeRef = useRef<number>(performance.now());
+  const wakeLoopRef = useRef<(() => void) | null>(null);
 
   const handleTakeScreenshot = useCallback((format: 'png' | 'jpg') => {
     const canvas = canvasRef.current || document.querySelector('canvas');
@@ -119,19 +134,27 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     link.href = dataUrl;
     link.click();
   }, []);
-  
-  // Display status states (synchronized periodically from core loop)
-  const [uiPosition, setUiPosition] = useState<Position>({
+
+  const telemetryChannel = useMemo(
+    () =>
+      new PlayAreaTelemetryChannel({
+        position: { x: 400, y: 400, direction: 'NORTH', angle: 0 },
+        handState: 'DEFAULT',
+        isLeaning: false,
+        room: 'FOYER'
+      }),
+    []
+  );
+
+  // Update isolated HUD display telemetry with integer change-detection (zero PlayArea parent re-renders)
+  const lastSyncedState = useRef({
     x: 400,
     y: 400,
-    direction: 'NORTH',
-    angle: 0
+    angle: 0,
+    handState: 'DEFAULT' as HandState,
+    isLeaning: false,
+    room: 'FOYER' as 'FOYER' | 'GARDEN' | 'PORCH' | 'TEMPLE'
   });
-  const [uiJumpZ, setUiJumpZ] = useState(0);
-  const [uiHandState, setUiHandState] = useState<HandState>('DEFAULT');
-
-  // Update UI display status with integer change-detection to minimize React reconciliation overhead
-  const lastSyncedState = useRef({ x: 400, y: 400, angle: 0, jumpZ: 0, handState: 'DEFAULT' as HandState });
   const syncUiState = () => {
     const state = stateRef.current;
     const last = lastSyncedState.current;
@@ -139,37 +162,45 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     const ry = Math.round(state.y);
     const rAngle = Math.round(state.currentAngle);
 
-    if (last.x !== rx || last.y !== ry || last.angle !== rAngle) {
+    if (
+      last.x !== rx ||
+      last.y !== ry ||
+      last.angle !== rAngle ||
+      last.handState !== state.handState ||
+      last.isLeaning !== state.isLeaning ||
+      last.room !== state.room
+    ) {
       last.x = rx;
       last.y = ry;
       last.angle = rAngle;
-      setUiPosition({
-        x: rx,
-        y: ry,
-        direction: getDirectionName(state.targetAngle) as Position['direction'],
-        angle: rAngle
-      });
-    }
-    const rJump = Math.round(state.jumpZ);
-    if (last.jumpZ !== rJump) {
-      last.jumpZ = rJump;
-      setUiJumpZ(rJump);
-    }
-    if (last.handState !== state.handState) {
       last.handState = state.handState;
-      setUiHandState(state.handState);
+      last.isLeaning = state.isLeaning;
+      last.room = state.room;
+      telemetryChannel.publish({
+        position: {
+          x: rx,
+          y: ry,
+          direction: getDirectionName(state.targetAngle) as Position['direction'],
+          angle: rAngle
+        },
+        handState: state.handState,
+        isLeaning: state.isLeaning,
+        room: state.room
+      });
     }
   };
   const [currentRoom, setCurrentRoom] = useState<'FOYER' | 'GARDEN' | 'PORCH' | 'TEMPLE'>('FOYER');
-  const [isLeaning, setIsLeaning] = useState(false);
   const [isKeyboardModalOpen, setIsKeyboardModalOpen] = useState(false);
   const [visualMode, setVisualMode] = useState<VisualPipelineMode>(VisualsModule.defaultPipelineMode);
 
-  // Lazy one-time Temple maze bitfield allocation (~48.6 KiB, never regenerated on React re-renders)
+  // Lazy one-time Temple maze bitfield allocation (~48.6 KiB) created only when approaching/entering Temple
   const templeMazeRef = useRef<TempleMazeData | null>(null);
-  if (!templeMazeRef.current) {
-    templeMazeRef.current = generateTempleMaze();
-  }
+  const ensureTempleMaze = useCallback((): TempleMazeData => {
+    if (!templeMazeRef.current) {
+      templeMazeRef.current = generateTempleMaze();
+    }
+    return templeMazeRef.current;
+  }, []);
 
   // Core physics & game state referenced inside requestAnimationFrame loop to prevent react lag
   const stateRef = useRef({
@@ -195,7 +226,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     lastZPressTime: 0,
     lastAPressTimes: [] as number[],
     room: 'FOYER' as 'FOYER' | 'GARDEN' | 'PORCH' | 'TEMPLE',
-    templeMaze: templeMazeRef.current,
+    templeMaze: EMPTY_TEMPLE_MAZE,
     selectedBeagle: selectedBeagle,
     selectedRider: selectedRider,
     viewMode: settings.viewMode,
@@ -213,14 +244,12 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     stateRef.current.selectedBeagle = settings.selectedBeagle;
     stateRef.current.selectedRider = settings.selectedRider;
     stateRef.current.viewMode = settings.viewMode;
+    wakeLoopRef.current?.();
   }, [settings]);
 
   useEffect(() => {
-    stateRef.current.isLeaning = isLeaning;
-  }, [isLeaning]);
-
-  useEffect(() => {
     stateRef.current.visualMode = visualMode;
+    wakeLoopRef.current?.();
   }, [visualMode]);
 
   // Pure built-in accessibility speech synthesizer
@@ -286,6 +315,9 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
           }
         }
       }
+
+      // Wake render loop on any game interaction key
+      wakeLoopRef.current?.();
 
       // Handle other main gameplay keys
       switch (e.key) {
@@ -364,7 +396,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         case 'L': {
           const nextVal = !state.isLeaning;
           state.isLeaning = nextVal;
-          setIsLeaning(nextVal);
+          cpuUnit.schedule(syncUiState);
           // Refined single tone lean sound
           soundEngine.playSfx(13);
           if (state.settings.leaningDescriptionsEnabled) {
@@ -439,10 +471,12 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
             }
           }
           state.isMovingForward = false;
+          wakeLoopRef.current?.();
           e.preventDefault();
           break;
         case 'ArrowDown':
           state.isMovingBackward = false;
+          wakeLoopRef.current?.();
           e.preventDefault();
           break;
         default:
@@ -535,6 +569,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         if (Math.abs(w - viewportSizeRef.current.width) >= 2 || Math.abs(h - viewportSizeRef.current.height) >= 2) {
           viewportSizeRef.current.width = w;
           viewportSizeRef.current.height = h;
+          wakeLoopRef.current?.();
         }
       }
     };
@@ -590,7 +625,31 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     let cachedRenderWidth = -1;
     let cachedRenderHeight = -1;
 
+    // Cached offscreen procedural character sprite layers (eliminates per-frame CanvasGradient & static path rasterization)
+    const torsoCacheCanvas = document.createElement('canvas');
+    const torsoCacheCtx = torsoCacheCanvas.getContext('2d');
+    let torsoCacheKey = '';
+
+    const headCacheCanvas = document.createElement('canvas');
+    const headCacheCtx = headCacheCanvas.getContext('2d');
+    let headCacheKey = '';
+
+    const riderLegsCacheCanvas = document.createElement('canvas');
+    const riderLegsCacheCtx = riderLegsCacheCanvas.getContext('2d');
+    let riderLegsCacheKey = '';
+
+    let lastPresentedOverlayKey = '';
+
     // Pre-allocated zero-GC scratch structures reused across all frames
+    const moveOutScratch: MovementAttemptResult = { allowed: false, transition: null, rx: 0, ry: 0 };
+    const strideOutScratch: StrideEvaluationResult = {
+      nextBobFrame: 0,
+      walkBob: 0,
+      isStepTransition: false,
+      isLeftFoot: false,
+      gallopCycleAdvanced: false
+    };
+    const jumpOutScratch: JumpArcResult = { nextZ: 0, nextVelocity: 0, hasLanded: false };
     const volLightScratch = { diffuse: 0.7, specular: 0.2, rim: 0.1 };
     const depthSimScratch = { scaleX: 1.0, scaleY: 1.0, zShift: 0 };
     const aiVisualScratch: VisualAIState = {
@@ -626,18 +685,13 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     const fairyLeftTriValid = Math.abs(VisualAnimationPolygons.computeSignedArea2D(fairyLeftTri)) > 0;
     const fairyRightTriValid = Math.abs(VisualAnimationPolygons.computeSignedArea2D(fairyRightTri)) > 0;
 
-    // Dynamic registry resolution & cached Character CanvasGradients
+    // Dynamic registry resolution
     let cachedBeagleSpecs = getBeagleSpecsById(stateRef.current.selectedBeagle);
     let cachedRiderSpecs = getRiderSpecsById(stateRef.current.selectedRider);
-    let charCacheKey = '';
-    let cachedBodyGrad: CanvasGradient | string = '#FFFFFF';
-    let cachedSaddleGrad: CanvasGradient | string = '#FF5722';
-    let cachedCollarGrad: CanvasGradient | string = '#1E40AF';
-    let cachedHeadGrad: CanvasGradient | string = '#FFFFFF';
-    let cachedLegGrad: CanvasGradient | string = cachedRiderSpecs.primaryColor;
 
     let isRunning = true;
-    let animFrameId: number;
+    let isLoopSleeping = false;
+    let animFrameId = 0;
     let lastFrameTime = performance.now();
     let lastRamSweepTime = performance.now();
     let wasActivelyMoving = false;
@@ -649,7 +703,23 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     const doorMinX = foyerData.doorCenterX - foyerData.doorHalfWidth;
     const doorMaxX = foyerData.doorCenterX + foyerData.doorHalfWidth;
 
+    const scheduleNextFrame = () => {
+      if (!isRunning || animFrameId !== 0) return;
+      animFrameId = requestAnimationFrame(updateAndDraw);
+    };
+
+    const wakeLoop = () => {
+      if (!isRunning) return;
+      if (isLoopSleeping) {
+        isLoopSleeping = false;
+        lastFrameTime = performance.now() - 1000 / 60;
+      }
+      scheduleNextFrame();
+    };
+    wakeLoopRef.current = wakeLoop;
+
     const updateAndDraw = () => {
+      animFrameId = 0;
       if (!isRunning) return;
 
       const now = performance.now();
@@ -658,7 +728,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
 
       const elapsed = now - lastFrameTime;
       if (elapsed < currentMinInterval) {
-        animFrameId = requestAnimationFrame(updateAndDraw);
+        scheduleNextFrame();
         return;
       }
       lastFrameTime = now;
@@ -686,6 +756,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         worldCacheCanvas.width = renderWidth;
         worldCacheCanvas.height = renderHeight;
         worldCacheValid = false;
+        lastPresentedOverlayKey = '';
         const rebound = bindFramebufferView(renderWidth, renderHeight);
         imgData = rebound.imgData;
         data32 = rebound.data32;
@@ -695,7 +766,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       const currentRoomData = WorldRegistry.rooms[state.room] || foyerData;
 
       if (state.settings.paused) {
-        animFrameId = requestAnimationFrame(updateAndDraw);
+        isLoopSleeping = true;
         return;
       }
 
@@ -712,7 +783,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       while (diff < -180) diff += 360;
       while (diff > 180) diff -= 360;
       const isTurning = Math.abs(diff) >= 1e-3;
-      if (isTurning || state.isMovingForward || state.isMovingBackward || state.jumpZ > 0 || state.isBursting) {
+      if (isTurning || state.isMovingForward || state.isMovingBackward || state.jumpZ > 0 || state.isBursting || state.barkTimer > 0 || state.petTimer > 0) {
         lastInputTimeRef.current = now;
       }
       if (!isTurning) {
@@ -749,16 +820,23 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         const nextX = state.x + dirX * speedValue;
         const nextY = state.y + dirY * speedValue;
 
-        const res = MovementEngine.tryMove({
-          currentX: state.x,
-          currentY: state.y,
+        if (state.room === 'TEMPLE' && state.templeMaze === EMPTY_TEMPLE_MAZE) {
+          state.templeMaze = ensureTempleMaze();
+        }
+        const res = MovementEngine.tryMoveInto(
+          moveOutScratch,
+          state.x,
+          state.y,
           nextX,
           nextY,
-          room: state.room,
-          templeMaze: state.templeMaze
-        });
+          state.room,
+          state.templeMaze
+        );
         if (res.allowed) {
           if (res.transition) {
+            if (res.transition === 'PORCH' || res.transition === 'TEMPLE') {
+              state.templeMaze = ensureTempleMaze();
+            }
             state.room = res.transition;
             state.x = res.rx;
             state.y = res.ry;
@@ -791,16 +869,23 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         const nextX = state.x - dirX * speedValue;
         const nextY = state.y - dirY * speedValue;
 
-        const res = MovementEngine.tryMove({
-          currentX: state.x,
-          currentY: state.y,
+        if (state.room === 'TEMPLE' && state.templeMaze === EMPTY_TEMPLE_MAZE) {
+          state.templeMaze = ensureTempleMaze();
+        }
+        const res = MovementEngine.tryMoveInto(
+          moveOutScratch,
+          state.x,
+          state.y,
           nextX,
           nextY,
-          room: state.room,
-          templeMaze: state.templeMaze
-        });
+          state.room,
+          state.templeMaze
+        );
         if (res.allowed) {
           if (res.transition) {
+            if (res.transition === 'PORCH' || res.transition === 'TEMPLE') {
+              state.templeMaze = ensureTempleMaze();
+            }
             state.room = res.transition;
             state.x = res.rx;
             state.y = res.ry;
@@ -824,10 +909,10 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         }
       }
 
-      // Bobbing & sample-accurate step/gallop audio via PhysicsEngine
+      // Bobbing & sample-accurate step/gallop audio via zero-alloc PhysicsEngine
       if (moved) {
         const isGalloping = state.isShiftPressed;
-        const stride = PhysicsEngine.evaluateStride(state.bobFrame, isGalloping, dtScale);
+        const stride = PhysicsEngine.evaluateStrideInto(strideOutScratch, state.bobFrame, isGalloping, dtScale);
         state.bobFrame = stride.nextBobFrame;
         walkBob = stride.walkBob;
 
@@ -844,9 +929,9 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         state.bobFrame = 0;
       }
 
-      // 3. Jump physics arc via PhysicsEngine
+      // 3. Jump physics arc via zero-alloc PhysicsEngine
       if (state.jumpZ > 0) {
-        const jumpRes = PhysicsEngine.evaluateJumpArc(state.jumpZ, state.jumpVelocity, GameConfig.physics.gravity, dtScale);
+        const jumpRes = PhysicsEngine.evaluateJumpArcInto(jumpOutScratch, state.jumpZ, state.jumpVelocity, GameConfig.physics.gravity, dtScale);
         state.jumpZ = jumpRes.nextZ;
         state.jumpVelocity = jumpRes.nextVelocity;
 
@@ -864,21 +949,48 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       }
 
       if (state.barkTimer > 0) state.barkTimer = Math.max(0, state.barkTimer - dtScale);
+      let handStateResetJustNow = false;
       if (state.petTimer > 0) {
         state.petTimer = Math.max(0, state.petTimer - dtScale);
         if (state.petTimer === 0) {
           state.handState = 'DEFAULT';
+          handStateResetJustNow = true;
         }
       }
 
       const isActivelyMoving = moved || isTurning || state.jumpZ > 0;
 
-      // Sync React HUD state at ~7.5 Hz during movement, or immediately when settling / state toggles
+      // Sync isolated React HUD telemetry at ~7.5 Hz during movement, or immediately when settling
       state.frameCounter++;
-      if ((wasActivelyMoving && !isActivelyMoving) || ((state.frameCounter & 7) === 0)) {
+      if ((wasActivelyMoving && !isActivelyMoving) || handStateResetJustNow || ((state.frameCounter & 7) === 0)) {
         cpuUnit.schedule(syncUiState);
       }
       wasActivelyMoving = isActivelyMoving;
+
+      const isPettingFace = state.petTimer > 0 && state.selectedBeagle !== 'TINA';
+      const overlayKey = `${state.selectedBeagle}|${state.selectedRider}|${state.viewMode}|${state.visualMode}|${state.isLeaning ? 1 : 0}|${state.handState}|${isPettingFace ? 1 : 0}|${state.bobFrame.toFixed(3)}|${state.jumpZ.toFixed(3)}|${state.barkTimer > 0 ? 1 : 0}|${state.petTimer > 0 ? 1 : 0}|${renderWidth}x${renderHeight}`;
+
+      // Early sleep check when world and character pose are completely settled
+      const isIdleSettled =
+        !isActivelyMoving &&
+        !state.isBursting &&
+        state.barkTimer === 0 &&
+        state.petTimer === 0 &&
+        worldCacheValid &&
+        cachedRoom === state.room &&
+        cachedVisualMode === state.visualMode &&
+        cachedRenderWidth === renderWidth &&
+        cachedRenderHeight === renderHeight &&
+        Math.abs(cachedX - state.x) < 1e-4 &&
+        Math.abs(cachedY - state.y) < 1e-4 &&
+        Math.abs(cachedAngle - state.currentAngle) < 1e-4 &&
+        lastPresentedOverlayKey === overlayKey;
+
+      if (isIdleSettled) {
+        cpuUnit.process(frameWorkStart);
+        isLoopSleeping = true;
+        return;
+      }
 
       // --- 4. Mode-7 2.5D Perspective Floor and Ceiling Renderer ---
       const cosLook = TrigLUT.cos(state.currentAngle);
@@ -911,6 +1023,10 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         );
         const safeHorizon = horizon === 0 ? 1 : horizon;
         const useDepthFog = state.visualMode !== '2D_CLASSIC';
+
+        if (state.room === 'TEMPLE' && state.templeMaze === EMPTY_TEMPLE_MAZE) {
+          state.templeMaze = ensureTempleMaze();
+        }
 
         GraphicalRendererEngine.renderWorldScanlines32({
           data32,
@@ -984,13 +1100,14 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         }
       }
 
-      // --- 5. Draw Beagle & Rider Sprite Overlays (Simulated 3-D Volumetric + 2-D Layer) ---
+      // --- 5. Draw Beagle & Rider Sprite Overlays (Cached Procedural Gradients + Clean Dynamic Limbs, Zero Text Noise) ---
       ctx.save();
       ctx.translate(renderWidth / 2, 0);
       ctx.scale(spriteScale, spriteScale);
       ctx.translate(-VIRTUAL_WIDTH / 2, 0);
 
-      if (state.visualMode !== '2D_CLASSIC') {
+      const useSim3D = state.visualMode !== '2D_CLASSIC';
+      if (useSim3D) {
         VisualAnimation2D.calculateDepthForeshorteningInto(depthSimScratch, state.bobFrame, state.isLeaning);
         ctx.translate(centerX, VIRTUAL_HEIGHT);
         ctx.scale(depthSimScratch.scaleX, depthSimScratch.scaleY);
@@ -1008,8 +1125,8 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       const paletteEntry = VisualAnimationColorPalette.beaglePalette[state.selectedBeagle] || VisualAnimationColorPalette.beaglePalette.JETTA;
       const extraAppearance = BEAGLE_EXTRA_APPEARANCE[state.selectedBeagle] || BEAGLE_EXTRA_APPEARANCE.JETTA;
       const leanOffset = state.isLeaning ? 12 : 0;
-      const baseHeadY = VIRTUAL_HEIGHT - extraAppearance.height - (walkBob * 0.95) + (state.jumpZ * 1.12) + leanOffset;
-      const useSim3D = state.visualMode !== '2D_CLASSIC';
+      const barkHeadLift = state.barkTimer > 0 ? Math.sin((state.barkTimer / 25) * Math.PI) * 2.0 : 0;
+      const baseHeadY = VIRTUAL_HEIGHT - extraAppearance.height - (walkBob * 0.95) + (state.jumpZ * 1.12) + leanOffset - barkHeadLift;
 
       const coatColor = paletteEntry.coat;
       const saddleColor = paletteEntry.saddle;
@@ -1019,170 +1136,290 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       const collarColor = paletteEntry.collar;
       const decorationColor = extraAppearance.decoration;
       const headRadius = extraAppearance.headRadius;
+      const scaleKey = spriteScale.toFixed(4);
 
-      const nextCharCacheKey = `${state.selectedBeagle}|${state.selectedRider}|${useSim3D ? 1 : 0}`;
-      if (charCacheKey !== nextCharCacheKey) {
-        charCacheKey = nextCharCacheKey;
+      // 5A. Bake Torso & Saddle procedural gradient layer once per Beagle/Mode/Scale
+      const nextTorsoKey = `${state.selectedBeagle}|${useSim3D ? 1 : 0}|${scaleKey}`;
+      if (torsoCacheCtx && torsoCacheKey !== nextTorsoKey) {
+        torsoCacheKey = nextTorsoKey;
+        const tw = Math.max(1, Math.ceil(VIRTUAL_WIDTH * spriteScale));
+        const th = Math.max(1, Math.ceil(VIRTUAL_HEIGHT * spriteScale));
+        if (torsoCacheCanvas.width !== tw || torsoCacheCanvas.height !== th) {
+          torsoCacheCanvas.width = tw;
+          torsoCacheCanvas.height = th;
+        }
+        torsoCacheCtx.setTransform(1, 0, 0, 1, 0, 0);
+        torsoCacheCtx.clearRect(0, 0, tw, th);
+        torsoCacheCtx.scale(spriteScale, spriteScale);
+
+        let bodyFill: CanvasGradient | string = coatColor;
+        let saddleFill: CanvasGradient | string = saddleColor;
         if (useSim3D) {
-          const bodyGrad = ctx.createRadialGradient(centerX - 16, VIRTUAL_HEIGHT - 18, 6, centerX, VIRTUAL_HEIGHT + 8, 68);
+          const bodyGrad = torsoCacheCtx.createRadialGradient(centerX - 16, VIRTUAL_HEIGHT - 18, 6, centerX, VIRTUAL_HEIGHT + 8, 68);
           bodyGrad.addColorStop(0, VisualAnimation3D.shadeHexColor(coatColor, highlightMult));
           bodyGrad.addColorStop(0.55, coatColor);
           bodyGrad.addColorStop(1, VisualAnimation3D.shadeHexColor(coatColor, shadowMult));
-          cachedBodyGrad = bodyGrad;
+          bodyFill = bodyGrad;
 
-          const saddleGrad = ctx.createRadialGradient(centerX - 8, VIRTUAL_HEIGHT - 6, 3, centerX, VIRTUAL_HEIGHT + 6, 32);
+          const saddleGrad = torsoCacheCtx.createRadialGradient(centerX - 8, VIRTUAL_HEIGHT - 6, 3, centerX, VIRTUAL_HEIGHT + 6, 32);
           saddleGrad.addColorStop(0, VisualAnimation3D.shadeHexColor(saddleColor, highlightMult));
           saddleGrad.addColorStop(0.65, saddleColor);
           saddleGrad.addColorStop(1, VisualAnimation3D.shadeHexColor(saddleColor, shadowMult));
-          cachedSaddleGrad = saddleGrad;
+          saddleFill = saddleGrad;
+        }
 
-          const collarGrad = ctx.createLinearGradient(centerX - 25, 7, centerX + 25, 21);
+        torsoCacheCtx.fillStyle = bodyFill;
+        torsoCacheCtx.strokeStyle = state.selectedBeagle === 'ELSA' ? '#E6EE9C' : '#E0DCD8';
+        torsoCacheCtx.beginPath();
+        torsoCacheCtx.arc(centerX - 35, VIRTUAL_HEIGHT + 5, 45, 0, Math.PI * 2);
+        torsoCacheCtx.arc(centerX + 35, VIRTUAL_HEIGHT + 5, 45, 0, Math.PI * 2);
+        torsoCacheCtx.arc(centerX, VIRTUAL_HEIGHT + 10, 50, 0, Math.PI * 2);
+        torsoCacheCtx.fill();
+
+        torsoCacheCtx.fillStyle = saddleFill;
+        torsoCacheCtx.beginPath();
+        torsoCacheCtx.ellipse(centerX, VIRTUAL_HEIGHT + 5, 30, 24, 0, 0, Math.PI * 2);
+        torsoCacheCtx.fill();
+      }
+
+      // 5B. Bake Head, Collar, Mane, Tiara, Side Markings & Facial Expression once per Beagle/Mode/PetFace/Scale
+      const nextHeadKey = `${state.selectedBeagle}|${useSim3D ? 1 : 0}|${isPettingFace ? 1 : 0}|${scaleKey}`;
+      if (headCacheCtx && headCacheKey !== nextHeadKey) {
+        headCacheKey = nextHeadKey;
+        const hw = Math.max(1, Math.ceil(120 * spriteScale));
+        const hh = Math.max(1, Math.ceil(104 * spriteScale));
+        if (headCacheCanvas.width !== hw || headCacheCanvas.height !== hh) {
+          headCacheCanvas.width = hw;
+          headCacheCanvas.height = hh;
+        }
+        headCacheCtx.setTransform(1, 0, 0, 1, 0, 0);
+        headCacheCtx.clearRect(0, 0, hw, hh);
+        headCacheCtx.scale(spriteScale, spriteScale);
+        headCacheCtx.translate(-(centerX - 60), 56);
+
+        let collarFill: CanvasGradient | string = collarColor;
+        let headFill: CanvasGradient | string = coatColor;
+        if (useSim3D) {
+          const collarGrad = headCacheCtx.createLinearGradient(centerX - 25, 7, centerX + 25, 21);
           collarGrad.addColorStop(0, VisualAnimation3D.shadeHexColor(collarColor, shadowMult));
           collarGrad.addColorStop(0.45, VisualAnimation3D.shadeHexColor(collarColor, highlightMult));
           collarGrad.addColorStop(1, VisualAnimation3D.shadeHexColor(collarColor, shadowMult));
-          cachedCollarGrad = collarGrad;
+          collarFill = collarGrad;
 
-          const headGrad = ctx.createRadialGradient(centerX - 6, -16, 3, centerX, -10, headRadius + 2);
+          const headGrad = headCacheCtx.createRadialGradient(centerX - 6, -16, 3, centerX, -10, headRadius + 2);
           headGrad.addColorStop(0, VisualAnimation3D.shadeHexColor(coatColor, highlightMult));
           headGrad.addColorStop(0.65, coatColor);
           headGrad.addColorStop(1, VisualAnimation3D.shadeHexColor(coatColor, shadowMult));
-          cachedHeadGrad = headGrad;
+          headFill = headGrad;
+        }
 
-          const legGrad = ctx.createLinearGradient(centerX - 55, VIRTUAL_HEIGHT - 20, centerX + 55, VIRTUAL_HEIGHT + 35);
+        // Neck skin peeking
+        headCacheCtx.fillStyle = skinColor;
+        headCacheCtx.beginPath();
+        headCacheCtx.ellipse(centerX, 5, 12, 10, 0, 0, Math.PI * 2);
+        headCacheCtx.fill();
+
+        // Collar
+        headCacheCtx.fillStyle = collarFill;
+        headCacheCtx.lineWidth = 1;
+        headCacheCtx.beginPath();
+        headCacheCtx.ellipse(centerX, 14, 25, 7, 0, 0, Math.PI * 2);
+        headCacheCtx.fill();
+        headCacheCtx.strokeStyle = decorationColor;
+        headCacheCtx.stroke();
+
+        // Collar decorations
+        headCacheCtx.fillStyle = decorationColor;
+        for (let i = -3; i <= 3; i++) {
+          const offset = i * 6;
+          headCacheCtx.beginPath();
+          if (state.selectedBeagle === 'ELSA') {
+            headCacheCtx.moveTo(centerX + offset, 12);
+            headCacheCtx.lineTo(centerX + offset + 2, 14);
+            headCacheCtx.lineTo(centerX + offset, 16);
+            headCacheCtx.lineTo(centerX + offset - 2, 14);
+          } else if (state.selectedBeagle === 'THELMA') {
+            headCacheCtx.moveTo(centerX + offset, 11);
+            headCacheCtx.lineTo(centerX + offset + 1.5, 14);
+            headCacheCtx.lineTo(centerX + offset, 17);
+            headCacheCtx.lineTo(centerX + offset - 1.5, 14);
+          } else if (state.selectedBeagle === 'TINA') {
+            headCacheCtx.ellipse(centerX + offset, 14, 1.2, 2.5, 0, 0, Math.PI * 2);
+          } else {
+            headCacheCtx.arc(centerX + offset, 14, 2.0, 0, Math.PI * 2);
+          }
+          headCacheCtx.fill();
+        }
+
+        // Elsa's and Thelma's Mane
+        if (state.selectedBeagle === 'ELSA' || state.selectedBeagle === 'THELMA') {
+          headCacheCtx.fillStyle = state.selectedBeagle === 'ELSA' ? '#FBC02D' : '#FFFFFF';
+          headCacheCtx.beginPath();
+          const maneRadiusX = state.selectedBeagle === 'THELMA' ? 15 : 12;
+          const maneRadiusY = state.selectedBeagle === 'THELMA' ? 20 : 16;
+          headCacheCtx.ellipse(centerX, -18, maneRadiusX, maneRadiusY, 0, 0, Math.PI * 2);
+          headCacheCtx.fill();
+        }
+
+        // Head
+        headCacheCtx.fillStyle = headFill;
+        headCacheCtx.beginPath();
+        headCacheCtx.arc(centerX, -10, headRadius, 0, Math.PI * 2);
+        headCacheCtx.fill();
+
+        // Thelma's Tiara
+        if (state.selectedBeagle === 'THELMA') {
+          headCacheCtx.fillStyle = useSim3D ? tiaraSimColor : '#FFD700';
+          headCacheCtx.beginPath();
+          headCacheCtx.moveTo(centerX - 12, -28);
+          headCacheCtx.lineTo(centerX - 6, -36);
+          headCacheCtx.lineTo(centerX, -40);
+          headCacheCtx.lineTo(centerX + 6, -36);
+          headCacheCtx.lineTo(centerX + 12, -28);
+          headCacheCtx.fill();
+
+          headCacheCtx.fillStyle = '#4CAF50';
+          headCacheCtx.beginPath();
+          headCacheCtx.arc(centerX, -34, 3, 0, Math.PI * 2);
+          headCacheCtx.fill();
+        }
+
+        // Side markings
+        headCacheCtx.fillStyle = saddleColor;
+        headCacheCtx.beginPath();
+        headCacheCtx.ellipse(centerX - 12, -12, 11, 14, Math.PI / 12, 0, Math.PI * 2);
+        headCacheCtx.ellipse(centerX + 12, -12, 11, 14, -Math.PI / 12, 0, Math.PI * 2);
+        headCacheCtx.fill();
+
+        // Facial Features (clean procedural geometry only)
+        if (isPettingFace) {
+          headCacheCtx.fillStyle = skinColor;
+          headCacheCtx.beginPath();
+          headCacheCtx.arc(centerX, -2, 8, 0, Math.PI * 2);
+          headCacheCtx.fill();
+
+          headCacheCtx.strokeStyle = eyeColor;
+          headCacheCtx.lineWidth = 1.5;
+          headCacheCtx.beginPath();
+          headCacheCtx.arc(centerX - 8, -2, 4, Math.PI, 0, false);
+          headCacheCtx.arc(centerX + 8, -2, 4, Math.PI, 0, false);
+          headCacheCtx.stroke();
+
+          headCacheCtx.fillStyle = saddleColor;
+          headCacheCtx.beginPath();
+          headCacheCtx.arc(centerX, 3, 5, 0, Math.PI * 2);
+          headCacheCtx.fill();
+
+          headCacheCtx.fillStyle = 'rgba(255, 99, 132, 0.4)';
+          headCacheCtx.beginPath();
+          headCacheCtx.arc(centerX - 13, 4, 3, 0, Math.PI * 2);
+          headCacheCtx.arc(centerX + 13, 4, 3, 0, Math.PI * 2);
+          headCacheCtx.fill();
+        } else {
+          headCacheCtx.fillStyle = saddleColor;
+          headCacheCtx.beginPath();
+          headCacheCtx.ellipse(centerX, 5, 6, 4, 0, 0, Math.PI * 2);
+          headCacheCtx.fill();
+
+          headCacheCtx.fillStyle = eyeColor;
+          headCacheCtx.beginPath();
+          headCacheCtx.arc(centerX - 14, -4, 2.5, 0, Math.PI * 2);
+          headCacheCtx.arc(centerX + 14, -4, 2.5, 0, Math.PI * 2);
+          headCacheCtx.fill();
+        }
+      }
+
+      // 5C. Bake Rider Legs, Triangles, Puffy Shoulders & Apron once per Rider/Mode/Scale
+      const nextRiderLegsKey = `${state.selectedRider}|${useSim3D ? 1 : 0}|${scaleKey}`;
+      if (riderLegsCacheCtx && riderLegsCacheKey !== nextRiderLegsKey) {
+        riderLegsCacheKey = nextRiderLegsKey;
+        const rw = Math.max(1, Math.ceil(150 * spriteScale));
+        const rh = Math.max(1, Math.ceil(80 * spriteScale));
+        if (riderLegsCacheCanvas.width !== rw || riderLegsCacheCanvas.height !== rh) {
+          riderLegsCacheCanvas.width = rw;
+          riderLegsCacheCanvas.height = rh;
+        }
+        riderLegsCacheCtx.setTransform(1, 0, 0, 1, 0, 0);
+        riderLegsCacheCtx.clearRect(0, 0, rw, rh);
+        riderLegsCacheCtx.scale(spriteScale, spriteScale);
+        riderLegsCacheCtx.translate(-(centerX - 75), -(VIRTUAL_HEIGHT - 40));
+
+        let legFill: CanvasGradient | string = cachedRiderSpecs.primaryColor;
+        if (useSim3D) {
+          const legGrad = riderLegsCacheCtx.createLinearGradient(centerX - 55, VIRTUAL_HEIGHT - 20, centerX + 55, VIRTUAL_HEIGHT + 35);
           legGrad.addColorStop(0, VisualAnimation3D.shadeHexColor(cachedRiderSpecs.primaryColor, highlightMult));
           legGrad.addColorStop(0.5, cachedRiderSpecs.primaryColor);
           legGrad.addColorStop(1, VisualAnimation3D.shadeHexColor(cachedRiderSpecs.primaryColor, shadowMult));
-          cachedLegGrad = legGrad;
-        } else {
-          cachedBodyGrad = coatColor;
-          cachedSaddleGrad = saddleColor;
-          cachedCollarGrad = collarColor;
-          cachedHeadGrad = coatColor;
-          cachedLegGrad = cachedRiderSpecs.primaryColor;
+          legFill = legGrad;
+        }
+
+        riderLegsCacheCtx.fillStyle = legFill;
+        riderLegsCacheCtx.beginPath();
+        riderLegsCacheCtx.ellipse(centerX - 40, VIRTUAL_HEIGHT + 10, 15, 30, Math.PI / 6, 0, Math.PI * 2);
+        riderLegsCacheCtx.ellipse(centerX + 40, VIRTUAL_HEIGHT + 10, 15, 30, -Math.PI / 6, 0, Math.PI * 2);
+        riderLegsCacheCtx.fill();
+
+        if (cachedRiderSpecs.hasTrianglesOnLegs) {
+          riderLegsCacheCtx.fillStyle = '#4CAF50';
+          riderLegsCacheCtx.strokeStyle = '#000000';
+          riderLegsCacheCtx.lineWidth = 0.5;
+          if (fairyLeftTriValid) {
+            riderLegsCacheCtx.beginPath();
+            riderLegsCacheCtx.moveTo(fairyLeftTri[0].x, fairyLeftTri[0].y);
+            riderLegsCacheCtx.lineTo(fairyLeftTri[1].x, fairyLeftTri[1].y);
+            riderLegsCacheCtx.lineTo(fairyLeftTri[2].x, fairyLeftTri[2].y);
+            riderLegsCacheCtx.closePath();
+            riderLegsCacheCtx.fill();
+            riderLegsCacheCtx.stroke();
+          }
+          if (fairyRightTriValid) {
+            riderLegsCacheCtx.beginPath();
+            riderLegsCacheCtx.moveTo(fairyRightTri[0].x, fairyRightTri[0].y);
+            riderLegsCacheCtx.lineTo(fairyRightTri[1].x, fairyRightTri[1].y);
+            riderLegsCacheCtx.lineTo(fairyRightTri[2].x, fairyRightTri[2].y);
+            riderLegsCacheCtx.closePath();
+            riderLegsCacheCtx.fill();
+            riderLegsCacheCtx.stroke();
+          }
+        }
+
+        if (cachedRiderSpecs.hasPuffyShoulders) {
+          riderLegsCacheCtx.fillStyle = useSim3D ? shoulderPuffSimColor : '#F06292';
+          riderLegsCacheCtx.beginPath();
+          riderLegsCacheCtx.arc(centerX - 50, VIRTUAL_HEIGHT - 20, 12, 0, Math.PI * 2);
+          riderLegsCacheCtx.arc(centerX + 50, VIRTUAL_HEIGHT - 20, 12, 0, Math.PI * 2);
+          riderLegsCacheCtx.fill();
+
+          riderLegsCacheCtx.fillStyle = '#FAFAFA';
+          riderLegsCacheCtx.beginPath();
+          riderLegsCacheCtx.ellipse(centerX, VIRTUAL_HEIGHT + 20, 30, 20, 0, 0, Math.PI * 2);
+          riderLegsCacheCtx.fill();
         }
       }
 
-      // A. Main body shoulders/back segment
-      ctx.fillStyle = cachedBodyGrad;
-      ctx.strokeStyle = state.selectedBeagle === 'ELSA' ? '#E6EE9C' : '#E0DCD8';
-      ctx.beginPath();
-      ctx.arc(centerX - 35, VIRTUAL_HEIGHT + 5, 45, 0, Math.PI * 2);
-      ctx.arc(centerX + 35, VIRTUAL_HEIGHT + 5, 45, 0, Math.PI * 2);
-      ctx.arc(centerX, VIRTUAL_HEIGHT + 10, 50, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Saddle mark
-      ctx.fillStyle = cachedSaddleGrad;
-      ctx.beginPath();
-      ctx.ellipse(centerX, VIRTUAL_HEIGHT + 5, 30, 24, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Neck skin peeking
-      ctx.fillStyle = skinColor;
-      ctx.beginPath();
-      ctx.ellipse(centerX, baseHeadY + 5, 12, 10, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // B. Collar (drawn inside baseHeadY-translated space so cached collarGrad aligns identically)
-      ctx.save();
-      ctx.translate(0, baseHeadY);
-      ctx.fillStyle = cachedCollarGrad;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.ellipse(centerX, 14, 25, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = decorationColor;
-      ctx.stroke();
-      ctx.restore();
-
-      // Collar decorations
-      ctx.fillStyle = decorationColor;
-      for (let i = -3; i <= 3; i++) {
-        const offset = i * 6;
-        ctx.beginPath();
-        if (state.selectedBeagle === 'ELSA') {
-          // Bronze stars (simplified as tiny diamonds/crosses)
-          ctx.moveTo(centerX + offset, baseHeadY + 12);
-          ctx.lineTo(centerX + offset + 2, baseHeadY + 14);
-          ctx.lineTo(centerX + offset, baseHeadY + 16);
-          ctx.lineTo(centerX + offset - 2, baseHeadY + 14);
-        } else if (state.selectedBeagle === 'THELMA') {
-          // Yellow vertical diamonds
-          ctx.moveTo(centerX + offset, baseHeadY + 11);
-          ctx.lineTo(centerX + offset + 1.5, baseHeadY + 14);
-          ctx.lineTo(centerX + offset, baseHeadY + 17);
-          ctx.lineTo(centerX + offset - 1.5, baseHeadY + 14);
-        } else if (state.selectedBeagle === 'TINA') {
-          // Vertical orange ovals
-          ctx.ellipse(centerX + offset, baseHeadY + 14, 1.2, 2.5, 0, 0, Math.PI * 2);
-        } else {
-          // Yellow circles (Jetta)
-          ctx.arc(centerX + offset, baseHeadY + 14, 2.0, 0, Math.PI * 2);
-        }
-        ctx.fill();
+      // Composite cached torso + head layers
+      if (torsoCacheCtx) {
+        ctx.drawImage(torsoCacheCanvas, 0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+      }
+      if (headCacheCtx) {
+        ctx.drawImage(headCacheCanvas, centerX - 60, baseHeadY - 56, 120, 104);
       }
 
-      // Elsa's and Thelma's Mane
-      if (state.selectedBeagle === 'ELSA' || state.selectedBeagle === 'THELMA') {
-        ctx.fillStyle = state.selectedBeagle === 'ELSA' ? '#FBC02D' : '#FFFFFF'; // Dark yellow vs White
-        ctx.beginPath();
-        // Thelma's mane is thicker (15 inches vs 12)
-        const maneRadiusX = state.selectedBeagle === 'THELMA' ? 15 : 12;
-        const maneRadiusY = state.selectedBeagle === 'THELMA' ? 20 : 16;
-        ctx.ellipse(centerX, baseHeadY - 18, maneRadiusX, maneRadiusY, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // C. Head (drawn inside baseHeadY-translated space so cached headGrad aligns identically)
-      ctx.save();
-      ctx.translate(0, baseHeadY);
-      ctx.fillStyle = cachedHeadGrad;
-      ctx.beginPath();
-      // Thelma's head is slightly wider
-      ctx.arc(centerX, -10, headRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Thelma's Tiara
-      if (state.selectedBeagle === 'THELMA') {
-        ctx.fillStyle = useSim3D ? tiaraSimColor : '#FFD700'; // Gold
-        ctx.beginPath();
-        ctx.moveTo(centerX - 12, baseHeadY - 28);
-        ctx.lineTo(centerX - 6, baseHeadY - 36);
-        ctx.lineTo(centerX, baseHeadY - 40);
-        ctx.lineTo(centerX + 6, baseHeadY - 36);
-        ctx.lineTo(centerX + 12, baseHeadY - 28);
-        ctx.fill();
-        
-        // Green Gem
-        ctx.fillStyle = '#4CAF50';
-        ctx.beginPath();
-        ctx.arc(centerX, baseHeadY - 34, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      
-      // Side markings
-      ctx.fillStyle = saddleColor;
-      ctx.beginPath();
-      ctx.ellipse(centerX - 12, baseHeadY - 12, 11, 14, Math.PI / 12, 0, Math.PI * 2);
-      ctx.ellipse(centerX + 12, baseHeadY - 12, 11, 14, -Math.PI / 12, 0, Math.PI * 2);
-      ctx.fill();
-
-      // D. Ears
+      // D. Dynamic animated Ears
       ctx.fillStyle = earColor;
-      const leftEarBob = VisualAnimation2D.calculateEarBob(state.bobFrame, aiVisual.earFlopFrequencyHz, 2.0);
+      const leftEarBob = VisualAnimation2D.calculateEarBob(state.bobFrame, aiVisual.earFlopFrequencyHz, 2.0) - barkHeadLift * 0.5;
       ctx.beginPath();
       ctx.ellipse(centerX - 22, baseHeadY - 2 + leftEarBob, 11, 20, Math.PI / 10, 0, Math.PI * 2);
       ctx.fill();
 
-      const rightEarBob = -leftEarBob;
+      const rightEarBob = -VisualAnimation2D.calculateEarBob(state.bobFrame, aiVisual.earFlopFrequencyHz, 2.0) - barkHeadLift * 0.5;
       ctx.beginPath();
       ctx.ellipse(centerX + 22, baseHeadY - 2 + rightEarBob, 11, 20, -Math.PI / 10, 0, Math.PI * 2);
       ctx.fill();
 
-      // Tina's indigo ear tips
+      // Tina's indigo ear tips & earrings
       if (state.selectedBeagle === 'TINA') {
-        ctx.fillStyle = '#303F9F'; // Indigo tips
+        ctx.fillStyle = '#303F9F';
         ctx.beginPath();
         ctx.ellipse(centerX - 22, baseHeadY + 10 + leftEarBob, 8, 8, Math.PI / 10, 0, Math.PI);
         ctx.fill();
@@ -1190,8 +1427,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         ctx.ellipse(centerX + 22, baseHeadY + 10 + rightEarBob, 8, 8, -Math.PI / 10, 0, Math.PI);
         ctx.fill();
 
-        // Tina's Earrings
-        ctx.strokeStyle = '#B71C1C'; // Red gold
+        ctx.strokeStyle = '#B71C1C';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(centerX - 28, baseHeadY + 5 + leftEarBob, 3, 0, Math.PI * 2);
@@ -1201,7 +1437,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         ctx.stroke();
       }
 
-      // D2. Tail: stands at a quarter-pipe curve upward
+      // D2. Dynamic animated Tail
       ctx.strokeStyle = coatColor;
       ctx.lineWidth = 6;
       ctx.lineCap = 'round';
@@ -1212,130 +1448,19 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       ctx.quadraticCurveTo(centerX + 15 + tailBob, VIRTUAL_HEIGHT - 15, centerX + 20 + tailBob, VIRTUAL_HEIGHT - 45);
       ctx.stroke();
 
-      // Tail tip (White or dynamic)
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.arc(centerX + 20 + tailBob, VIRTUAL_HEIGHT - 45, 4, 0, Math.PI * 2);
       ctx.fill();
 
-      // E. Facial Features
-      const isInteractionActive = state.petTimer > 0;
-      const isTina = state.selectedBeagle === 'TINA';
-      
-      if (isInteractionActive && !isTina) {
-        ctx.fillStyle = skinColor;
-        ctx.beginPath();
-        ctx.arc(centerX, baseHeadY - 2, 8, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = eyeColor;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(centerX - 8, baseHeadY - 2, 4, Math.PI, 0, false);
-        ctx.arc(centerX + 8, baseHeadY - 2, 4, Math.PI, 0, false);
-        ctx.stroke();
-
-        ctx.fillStyle = saddleColor;
-        ctx.beginPath();
-        ctx.arc(centerX, baseHeadY + 3, 5, 0, Math.PI * 2);
-        ctx.fill();
-        
-        ctx.fillStyle = 'rgba(255, 99, 132, 0.4)';
-        ctx.beginPath();
-        ctx.arc(centerX - 13, baseHeadY + 4, 3, 0, Math.PI * 2);
-        ctx.arc(centerX + 13, baseHeadY + 4, 3, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = saddleColor;
-        ctx.beginPath();
-        ctx.ellipse(centerX, baseHeadY + 5, 6, 4, 0, 0, Math.PI * 2);
-        ctx.fill();
-        
-        ctx.fillStyle = eyeColor;
-        ctx.beginPath();
-        ctx.arc(centerX - 14, baseHeadY - 4, 2.5, 0, Math.PI * 2);
-        ctx.arc(centerX + 14, baseHeadY - 4, 2.5, 0, Math.PI * 2);
-        ctx.fill();
+      // Composite cached Rider legs in RIDER mode
+      if (state.viewMode === 'RIDER' && riderLegsCacheCtx) {
+        ctx.drawImage(riderLegsCacheCanvas, centerX - 75, VIRTUAL_HEIGHT - 40, 150, 80);
       }
 
-      // F. Bark speech bubble visual feedback
-      if (state.barkTimer > 0) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.strokeStyle = '#000000';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(centerX - 50, baseHeadY - 55, 100, 24, 6);
-        ctx.fill();
-        ctx.stroke();
-
-        // Little bubble tag
-        ctx.beginPath();
-        ctx.moveTo(centerX - 10, baseHeadY - 31);
-        ctx.lineTo(centerX, baseHeadY - 24);
-        ctx.lineTo(centerX + 10, baseHeadY - 31);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#D91B5C'; // Fancy text color
-        ctx.font = 'bold 9px Menlo, Courier, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('🐾 BOW-WOW! 🐾', centerX, baseHeadY - 39);
-      }
-
-      // G. Player's hands and Rider Visuals
+      // G. Dynamic Player's hands (pure procedural geometry — zero visual text or emoji noise)
       const handBobY = VisualAnimation2D.calculateHandBob(state.bobFrame, 1.2);
       const riderSkinColor = cachedRiderSpecs.skinColor;
-
-      // Draw Rider's legs "molded into fur" - ONLY in RIDER mode
-      if (state.viewMode === 'RIDER') {
-        ctx.fillStyle = cachedLegGrad;
-        ctx.beginPath();
-        // Left leg
-        ctx.ellipse(centerX - 40, VIRTUAL_HEIGHT + 10, 15, 30, Math.PI / 6, 0, Math.PI * 2);
-        // Right leg
-        ctx.ellipse(centerX + 40, VIRTUAL_HEIGHT + 10, 15, 30, -Math.PI / 6, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Fairy-Rider's green triangles (verified via Shoelace CCW winding geometry)
-        if (cachedRiderSpecs.hasTrianglesOnLegs) {
-          ctx.fillStyle = '#4CAF50';
-          ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 0.5;
-          if (fairyLeftTriValid) {
-            ctx.beginPath();
-            ctx.moveTo(fairyLeftTri[0].x, fairyLeftTri[0].y);
-            ctx.lineTo(fairyLeftTri[1].x, fairyLeftTri[1].y);
-            ctx.lineTo(fairyLeftTri[2].x, fairyLeftTri[2].y);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-          if (fairyRightTriValid) {
-            ctx.beginPath();
-            ctx.moveTo(fairyRightTri[0].x, fairyRightTri[0].y);
-            ctx.lineTo(fairyRightTri[1].x, fairyRightTri[1].y);
-            ctx.lineTo(fairyRightTri[2].x, fairyRightTri[2].y);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-        }
-
-        // Mary's Puffy shoulders and dress logic
-        if (cachedRiderSpecs.hasPuffyShoulders) {
-          ctx.fillStyle = useSim3D ? shoulderPuffSimColor : '#F06292';
-          ctx.beginPath();
-          ctx.arc(centerX - 50, VIRTUAL_HEIGHT - 20, 12, 0, Math.PI * 2);
-          ctx.arc(centerX + 50, VIRTUAL_HEIGHT - 20, 12, 0, Math.PI * 2);
-          ctx.fill();
-
-          // White Apron
-          ctx.fillStyle = '#FAFAFA';
-          ctx.beginPath();
-          ctx.ellipse(centerX, VIRTUAL_HEIGHT + 20, 30, 20, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
 
       if (state.handState === 'PETTING') {
         ctx.fillStyle = riderSkinColor;
@@ -1351,11 +1476,6 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         ctx.arc(centerX + 24 - handBobY, baseHeadY - 14, 7, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-
-        ctx.fillStyle = '#FF3366';
-        ctx.font = '10px Courier New';
-        ctx.fillText('💖', centerX - 25, baseHeadY - 36 + (state.petTimer % 10));
-        ctx.fillText('💖', centerX + 25, baseHeadY - 42 + (state.petTimer % 8));
       } else if (state.handState === 'GRASPING') {
         ctx.fillStyle = riderSkinColor;
         ctx.strokeStyle = '#000000';
@@ -1401,17 +1521,21 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       }
 
       ctx.restore();
+      lastPresentedOverlayKey = overlayKey;
       VisualAnimationEngine.resetFrameTemporaries();
       HardwareVirtualization.endFrame(performance.now() - frameWorkStart, didRasterizeWorld);
 
-      animFrameId = requestAnimationFrame(updateAndDraw);
+      scheduleNextFrame();
     };
 
-    animFrameId = requestAnimationFrame(updateAndDraw);
+    scheduleNextFrame();
 
     return () => {
       isRunning = false;
-      cancelAnimationFrame(animFrameId);
+      wakeLoopRef.current = null;
+      if (animFrameId !== 0) {
+        cancelAnimationFrame(animFrameId);
+      }
       if (resizeObserver) resizeObserver.disconnect();
       window.removeEventListener('resize', measureContainer);
       ramUnit.release(framebufferSlab);
@@ -1431,12 +1555,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         </div>
 
         {/* Display Current Cardinal Compass Dial */}
-        <div className="hidden md:flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-full px-4 py-1">
-          <CompassIcon className="w-4 h-4 text-emerald-400" />
-          <span className="text-xs font-mono font-bold uppercase tracking-widest text-slate-300">
-            COMPASS HEADING: <span className="text-pink-400">{uiPosition.direction}</span>
-          </span>
-        </div>
+        <HeaderCompassDial channel={telemetryChannel} />
 
         {/* Action Controls Header */}
         <div className="flex items-center gap-3">
@@ -1451,45 +1570,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         <div className="lg:col-span-3 flex flex-col justify-between gap-4">
           
           {/* Compass Strip overlay (controlled by View -> Compass toggle) */}
-          {settings.compassEnabled && (
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between shadow-lg">
-              <div className="flex items-center gap-2">
-                <CompassIcon className="w-5 h-5 text-pink-400" />
-                <div className="font-mono text-xs">
-                  <span className="text-slate-500">Angle:</span> <span className="text-slate-200">{Math.round(uiPosition.angle)}°</span>
-                </div>
-              </div>
-
-              {/* Simulated moving horizontal navigation tape */}
-              <div className="relative w-48 h-6 bg-slate-900 border border-slate-800 rounded-md overflow-hidden flex items-center justify-center font-mono">
-                <div 
-                  className="absolute flex gap-12 text-xxs font-bold text-slate-500"
-                  style={{ 
-                    transform: `translateX(${-((uiPosition.angle % 360) / 360) * 120 + 40}px)`,
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  <span className={uiPosition.direction === 'NORTH' ? 'text-pink-400' : ''}>N</span>
-                  <span className={uiPosition.direction === 'EAST' ? 'text-pink-400' : ''}>E</span>
-                  <span className={uiPosition.direction === 'SOUTH' ? 'text-pink-400' : ''}>S</span>
-                  <span className={uiPosition.direction === 'WEST' ? 'text-pink-400' : ''}>W</span>
-                  <span className={uiPosition.direction === 'NORTH' ? 'text-pink-400' : ''}>N</span>
-                </div>
-                <div className="absolute top-0 bottom-0 w-0.5 bg-rose-500 left-1/2 -translate-x-1/2"></div>
-              </div>
-
-              <div className="flex items-center gap-4 text-xs font-mono">
-                <div className="flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="text-slate-400">X:</span> <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-300 to-indigo-300 font-bold">{Math.round(uiPosition.x)}ft</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="text-slate-400">Y:</span> <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-300 to-indigo-300 font-bold">{Math.round(uiPosition.y)}ft</span>
-                </div>
-              </div>
-            </div>
-          )}
+          {settings.compassEnabled && <CompassStrip channel={telemetryChannel} />}
 
           <MenuBar settings={settings} onUpdateSettings={setSettings} onTakeScreenshot={handleTakeScreenshot} />
           <div id="HUD_Controls" className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-end gap-3 shadow-lg mb-4">
@@ -1516,30 +1597,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
             </button>
           </div>
 
-          <div id="HUD" className="bg-slate-950 border border-slate-800 rounded-xl p-4 mb-4 shadow-inner">
-            <div className="flex flex-col gap-2">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-1">
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-slate-500 uppercase">Location</span>
-                  <span className="text-xs font-mono text-pink-400">{currentRoom}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-slate-500 uppercase">Coordinates</span>
-                  <span className="text-xs font-mono text-emerald-400">{Math.round(uiPosition.x)}X, {Math.round(uiPosition.y)}Y</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-slate-500 uppercase">Heading</span>
-                  <span className="text-xs font-mono text-indigo-400">{uiPosition.direction}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-slate-500 uppercase">Status</span>
-                  <span className="text-xs font-mono text-slate-300">
-                    {uiHandState} {isLeaning ? '(LEANING)' : ''}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <TelemetryHud channel={telemetryChannel} />
 
           {/* Core Interactive Canvas Wrapper */}
           <div className="bg-slate-950/80 border-2 border-slate-800 rounded-2xl p-4 md:p-6 flex flex-col items-center justify-center relative group shadow-2xl overflow-hidden">
@@ -1550,13 +1608,6 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
                   <h2 className="text-4xl font-black text-white tracking-widest uppercase mb-2">Paused</h2>
                   <p className="text-pink-400 font-mono text-sm uppercase tracking-widest">Shift-7 to Resume</p>
                 </div>
-              </div>
-            )}
-            {/* Height Elevation Indicator */}
-            {uiJumpZ > 0 && (
-              <div className="absolute top-8 left-8 bg-pink-500/90 text-white font-mono text-xxs px-3 py-1 rounded-full flex items-center gap-1.5 animate-bounce shadow-md">
-                <Sparkles className="w-3 h-3" />
-                JUMPING: {Math.round(uiJumpZ)}ft ELEVATED
               </div>
             )}
 
@@ -1600,6 +1651,8 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
                 if (stateRef.current.jumpZ === 0) {
                   stateRef.current.jumpZ = 0.01;
                   stateRef.current.jumpVelocity = GameConfig.physics.jumpInitialVelocity;
+                  lastInputTimeRef.current = performance.now();
+                  wakeLoopRef.current?.();
                   soundEngine.playSfx(3);
                 }
               }}

@@ -19,6 +19,16 @@ for (let i = 0; i < 256; i++) {
   ShadingColor32LUT[i] = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
 }
 
+// 2b. Packed 32-bit Daylight Garden Sky Color LUT (ABGR little-endian format)
+export const DaylightSky32LUT = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  const skyFactor = i / 255;
+  const r = (100 + 140 * skyFactor) | 0;
+  const g = (140 + 90 * skyFactor) | 0;
+  const b = (220 + 35 * skyFactor) | 0;
+  DaylightSky32LUT[i] = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
+}
+
 // 3. Reciprocal Distance LUT for scanline height perspective (1 / dy)
 // Sized to 2160 entries (8.6 KB) to support arbitrary dynamic screen heights in O(1) without division.
 export const RECIPROCAL_LUT_SIZE = 2160;

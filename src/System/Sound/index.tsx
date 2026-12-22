@@ -69,6 +69,8 @@ class SynthesizerEngine {
   private isMutedValue = false;
   private activeBgmId = 0;
   private currentRoom: 'FOYER' | 'GARDEN' | 'PORCH' | 'TEMPLE' = 'FOYER';
+  private lastIsRoomIndoor: boolean | null = null;
+  private lastBarkMs = 0;
 
   // JS numbers are IEEE-754 float64; Web Audio AudioParam quantizes to float32 natively, so return frequency directly
   public upsample64Bit(frequency: number): number {
@@ -238,15 +240,18 @@ class SynthesizerEngine {
       this.templeWetFilter.frequency.setTargetAtTime(acousticProfile.wetDampingCutoffHz, now, 0.025);
     }
 
-    // Disconnect routing to cleanly rebuild the master DSP signal chain
-    this.dcBlocker.disconnect();
-    this.notchFilter.disconnect();
+    if (this.lastIsRoomIndoor !== isRoomIndoor) {
+      this.lastIsRoomIndoor = isRoomIndoor;
+      // Disconnect routing only when indoor/outdoor topology actually changes
+      this.dcBlocker.disconnect();
+      this.notchFilter.disconnect();
 
-    if (isRoomIndoor) {
-      this.dcBlocker.connect(this.notchFilter);
-      this.notchFilter.connect(this.limiter);
-    } else {
-      this.dcBlocker.connect(this.limiter);
+      if (isRoomIndoor) {
+        this.dcBlocker.connect(this.notchFilter);
+        this.notchFilter.connect(this.limiter);
+      } else {
+        this.dcBlocker.connect(this.limiter);
+      }
     }
   }
 
@@ -277,7 +282,12 @@ class SynthesizerEngine {
     offsetSec: number = 0
   ) {
     if (this.isMutedValue) return;
-    const isCritical = id === 0 || id === 3 || id === 4 || id === 9 || id === 12 || id === 14;
+    if (id === 0) {
+      const nowMs = performance.now();
+      if (nowMs - this.lastBarkMs < 90) return;
+      this.lastBarkMs = nowMs;
+    }
+    const isCritical = id === 3 || id === 4 || id === 9 || id === 12 || id === 14;
     const voiceAcquired = soundCardUnit.requestVoice();
     if (!voiceAcquired && !isCritical) {
       return;
