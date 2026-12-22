@@ -5,6 +5,7 @@
 
 export * from "./General/index";
 import { WebAssemblyConfig, DEFAULT_WEBASSEMBLY_CONFIG } from "./General/index";
+import { PlayAreaRegistry } from "../../../../Registry/Play_Area/index";
 
 /**
  * TypedArray Linear-Memory Visual Engine.
@@ -12,13 +13,25 @@ import { WebAssemblyConfig, DEFAULT_WEBASSEMBLY_CONFIG } from "./General/index";
  */
 export class VisualsAssemblyWebAssemblyController {
   private config: WebAssemblyConfig = { ...DEFAULT_WEBASSEMBLY_CONFIG };
+  private width: number = PlayAreaRegistry.dimensions.renderWidth;
+  private height: number = PlayAreaRegistry.dimensions.renderHeight;
   private frameBuffer: Uint32Array | null = null;
 
   private ensureFrameBuffer(): Uint32Array {
     if (!this.frameBuffer) {
-      this.frameBuffer = new Uint32Array(320 * 180);
+      this.frameBuffer = new Uint32Array(this.width * this.height);
     }
     return this.frameBuffer;
+  }
+
+  public resize(width: number, height: number): void {
+    const w = Math.max(1, width | 0);
+    const h = Math.max(1, height | 0);
+    if (w !== this.width || h !== this.height) {
+      this.width = w;
+      this.height = h;
+      this.frameBuffer = null;
+    }
   }
 
   public getStatus() {
@@ -26,7 +39,7 @@ export class VisualsAssemblyWebAssemblyController {
       module: "VisualsAssemblyWebAssembly", 
       active: true, 
       config: this.config,
-      resolution: { width: 320, height: 180 },
+      resolution: { width: this.width, height: this.height },
       frameBufferBytes: this.frameBuffer ? this.frameBuffer.byteLength : 0
     };
   }

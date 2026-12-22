@@ -10,6 +10,13 @@ import { CSharpConfig, DEFAULT_CSHARP_CONFIG } from "./General/index";
  * C# Visual Pipeline Engine.
  * Implements LINQ-style collection filtering and packed RGBA manipulations.
  */
+const BAYER_4X4 = new Uint8Array([
+  0, 8, 2, 10,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5
+]);
+
 export class VisualsAssemblyCSharpController {
   private config: CSharpConfig = { ...DEFAULT_CSHARP_CONFIG };
 
@@ -61,16 +68,10 @@ export class VisualsAssemblyCSharpController {
   }
 
   /**
-   * 4x4 Bayer Dithering Matrix normalized.
+   * 4x4 Bayer Dithering Matrix normalized (safe for negative coordinates via bitmask).
    */
   public evaluateBayer4x4(x: number, y: number): number {
-    const bayer = [
-      0,  8,  2, 10,
-      12,  4, 14,  6,
-      3, 11,  1,  9,
-      15,  7, 13,  5
-    ];
-    return bayer[(y % 4) * 4 + (x % 4)] / 16.0;
+    return BAYER_4X4[(((y | 0) & 3) << 2) | ((x | 0) & 3)] * (1 / 16.0);
   }
 }
 

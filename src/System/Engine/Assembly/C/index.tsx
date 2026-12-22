@@ -62,43 +62,54 @@ export class CController {
    * Fast byte block copy (memcpy).
    */
   public memcpy(dest: Uint8Array, destOffset: number, src: Uint8Array, srcOffset: number, length: number): void {
-    dest.set(src.subarray(srcOffset, srcOffset + length), destOffset);
+    const safeSrcOff = Math.max(0, srcOffset | 0);
+    const safeDestOff = Math.max(0, destOffset | 0);
+    const safeLen = Math.max(0, Math.min(length | 0, src.length - safeSrcOff, dest.length - safeDestOff));
+    if (safeLen <= 0) return;
+    dest.set(src.subarray(safeSrcOff, safeSrcOff + safeLen), safeDestOff);
   }
 
   /**
-   * Fast byte block set (memset).
+   * Fast byte block set (memset) with bounds safety.
    */
   public memset(buffer: Uint8Array, offset: number, value: number, length: number): void {
-    buffer.fill(value & 0xFF, offset, offset + length);
+    const safeOff = Math.max(0, offset | 0);
+    const safeEnd = Math.min(buffer.length, safeOff + Math.max(0, length | 0));
+    if (safeEnd <= safeOff) return;
+    buffer.fill(value & 0xFF, safeOff, safeEnd);
   }
 
   /**
-   * Fast 32-bit little-endian integer read.
+   * Fast 32-bit little-endian integer read with bounds check.
    */
   public readUint32(buffer: Uint8Array, offset: number): number {
+    const safeOff = offset | 0;
+    if (safeOff < 0 || safeOff + 4 > buffer.length) return 0;
     return (
-      buffer[offset] |
-      (buffer[offset + 1] << 8) |
-      (buffer[offset + 2] << 16) |
-      (buffer[offset + 3] << 24)
+      buffer[safeOff] |
+      (buffer[safeOff + 1] << 8) |
+      (buffer[safeOff + 2] << 16) |
+      (buffer[safeOff + 3] << 24)
     ) >>> 0;
   }
 
   /**
-   * Fast 32-bit little-endian integer write.
+   * Fast 32-bit little-endian integer write with bounds check.
    */
   public writeUint32(buffer: Uint8Array, offset: number, value: number): void {
-    buffer[offset] = value & 0xFF;
-    buffer[offset + 1] = (value >> 8) & 0xFF;
-    buffer[offset + 2] = (value >> 16) & 0xFF;
-    buffer[offset + 3] = (value >> 24) & 0xFF;
+    const safeOff = offset | 0;
+    if (safeOff < 0 || safeOff + 4 > buffer.length) return;
+    buffer[safeOff] = value & 0xFF;
+    buffer[safeOff + 1] = (value >> 8) & 0xFF;
+    buffer[safeOff + 2] = (value >> 16) & 0xFF;
+    buffer[safeOff + 3] = (value >> 24) & 0xFF;
   }
 
   /**
    * Fixed-point 16.16 bit packing for coordinates.
    */
   public toFixed16(val: number): number {
-    return Math.floor(val * 65536);
+    return (val * 65536) | 0;
   }
 
   public fromFixed16(fixedVal: number): number {
@@ -106,18 +117,18 @@ export class CController {
   }
 
   /**
-   * Bitwise bitmask manipulation routines.
+   * Bitwise bitmask manipulation routines (32-bit index guarded).
    */
   public setBit(val: number, bitIndex: number): number {
-    return (val | (1 << bitIndex)) >>> 0;
+    return (val | (1 << (bitIndex & 31))) >>> 0;
   }
 
   public clearBit(val: number, bitIndex: number): number {
-    return (val & ~(1 << bitIndex)) >>> 0;
+    return (val & ~(1 << (bitIndex & 31))) >>> 0;
   }
 
   public testBit(val: number, bitIndex: number): boolean {
-    return (val & (1 << bitIndex)) !== 0;
+    return (val & (1 << (bitIndex & 31))) !== 0;
   }
 }
 

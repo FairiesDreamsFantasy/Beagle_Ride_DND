@@ -35,7 +35,10 @@ export const TinaRegistryEntry: {
     earColor: 'Dark-Blue',
     innerEarColor: 'Indigo',
     petDescription: "You pet Tina by stroking her fur from ears to neck. She wags her tail with delight.",
-    petSfxId: 16
+    petSfxId: 16,
+    spriteHeightPx: 42,
+    headRadiusPx: 20,
+    decorationColor: '#FF9800'
   },
   description: TinaDescription
 };

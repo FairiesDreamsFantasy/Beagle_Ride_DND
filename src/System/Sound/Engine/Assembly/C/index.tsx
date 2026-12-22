@@ -21,7 +21,7 @@ export class SoundAssemblyCController {
    * Interleaves separate Left/Right channels into a single stereophonic buffer (O(n)).
    */
   public interleave(left: Float32Array, right: Float32Array): Float32Array {
-    const len = left.length;
+    const len = Math.min(left.length, right.length);
     const result = new Float32Array(len * 2);
     for (let i = 0; i < len; i++) {
       result[i * 2] = left[i];
@@ -31,12 +31,13 @@ export class SoundAssemblyCController {
   }
 
   /**
-   * Fast fixed-point volume gain application (O(n)).
+   * Fast Q16.16 fixed-point volume gain application for normalized float PCM (O(n)).
    */
   public applyGain(buffer: Float32Array, gain: number): void {
-    const fixedGain = (gain * 65536) | 0;
+    const fixedGain = Math.round(gain * 65536);
+    const inv65536 = 1.0 / 65536.0;
     for (let i = 0; i < buffer.length; i++) {
-      buffer[i] = ((buffer[i] * fixedGain) >> 16);
+      buffer[i] = (buffer[i] * fixedGain) * inv65536;
     }
   }
 

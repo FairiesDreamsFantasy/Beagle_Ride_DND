@@ -10,10 +10,17 @@ import { TrigLUT } from '../../Mathematics/LUT/Trig';
 import { ReciprocalDyLUT, RECIPROCAL_LUT_SIZE, FogVisibilityLUT, FOG_LUT_SIZE, DaylightSky32LUT, ShadingColor32LUT } from '../../Mathematics/LUT/Shading';
 import { VisualAnimation3D, ScanlineAffineStepping } from '../../../Visuals/Animations/3-D/index';
 import { WorldRegistry } from '../../../Registry/Building_Blocks/World/index';
+import { PlayAreaRegistry } from '../../../Registry/Play_Area/index';
 import { BlockTexturePalette } from '../../../Building_Blocks/index';
 import { Foyer, Garden, FrontPorch, type GardenScanlineRunCache } from '../../../../House/index';
 import { TempleOfHayana, type TempleScanlineRunCache } from '../../../../Levels/Temple_Of_Hayana/index';
-import { type TempleMazeData } from '../../../UI/Play_Area/templeMaze';
+import {
+  type TempleMazeData,
+  TEMPLE_CELL_PITCH_FT,
+  TEMPLE_MAZE_EXTENT_FT,
+  TEMPLE_H_WALL_BIT,
+  TEMPLE_V_WALL_BIT
+} from '../../../UI/Play_Area/templeMaze';
 
 export interface PerspectiveScanlineParameters {
   renderWidth: number;
@@ -45,21 +52,23 @@ export interface WorldScanlineRenderParams {
   templeMaze: TempleMazeData;
 }
 
-const INV_40 = 1 / 40;
-const INV_80 = 1 / 80;
-const INV_20 = 1 / 20;
-const INV_10 = 1 / 10;
-const INV_15 = 1 / 15;
-const INV_9 = 1 / 9;
-const INV_120 = 1 / 120;
-const TEMPLE_H_WALL_BIT = 1;
-const TEMPLE_V_WALL_BIT = 2;
-
 const FOYER_SPECS = WorldRegistry.rooms.FOYER;
 const GARDEN_SPECS = WorldRegistry.rooms.GARDEN;
 const PORCH_SPECS = WorldRegistry.rooms.PORCH;
+const TEMPLE_SPECS = WorldRegistry.rooms.TEMPLE;
 const DOOR_MIN_X = FOYER_SPECS.doorCenterX - FOYER_SPECS.doorHalfWidth;
 const DOOR_MAX_X = FOYER_SPECS.doorCenterX + FOYER_SPECS.doorHalfWidth;
+const BASE_VIRTUAL_HEIGHT = PlayAreaRegistry.dimensions.renderHeight;
+
+const INV_40 = 1 / FOYER_SPECS.floorTileSize;
+const INV_80 = 1 / FOYER_SPECS.ceilingTileSize;
+const INV_20 = 1 / GARDEN_SPECS.floorTileSize;
+const INV_10 = 1 / PORCH_SPECS.floorTileSize;
+const INV_15 = 1 / PORCH_SPECS.ceilingTileSize;
+const INV_TEMPLE_FLOOR = 1 / TEMPLE_SPECS.floorTileSize;
+const INV_TEMPLE_CEIL = 1 / TEMPLE_SPECS.ceilingTileSize;
+const INV_9 = 1 / TEMPLE_CELL_PITCH_FT;
+const INV_120 = 1 / 120;
 
 // Pre-allocated zero-GC scratch structures owned by GraphicalRendererEngine
 const INVALID_TILE_SENTINEL = 0x1fffffff;
@@ -170,8 +179,8 @@ export const GraphicalRendererEngine = {
       templeMaze
     } = params;
 
-    const gardenLintelDrop = Math.round(20 * (renderHeight / 180));
-    const gateLintelDrop = Math.round(30 * (renderHeight / 180));
+    const gardenLintelDrop = Math.round(20 * (renderHeight / BASE_VIRTUAL_HEIGHT));
+    const gateLintelDrop = Math.round(30 * (renderHeight / BASE_VIRTUAL_HEIGHT));
 
     let fogR: number = Foyer.fogColor.r;
     let fogG: number = Foyer.fogColor.g;
@@ -433,13 +442,13 @@ export const GraphicalRendererEngine = {
         templeRunCache.lastStoneY = INVALID_TILE_SENTINEL;
         for (let sx = 0; sx < renderWidth; sx++) {
           let isWall = false;
-          if (rx < 0 || rx >= 1998 || ry < 0 || ry >= 1998) {
+          if (rx < 0 || rx >= TEMPLE_MAZE_EXTENT_FT || ry < 0 || ry >= TEMPLE_MAZE_EXTENT_FT) {
             isWall = true;
           } else {
             const cx = (rx * INV_9) | 0;
             const cy = (ry * INV_9) | 0;
-            const fx = rx - cx * 9;
-            const fy = ry - cy * 9;
+            const fx = rx - cx * TEMPLE_CELL_PITCH_FT;
+            const fy = ry - cy * TEMPLE_CELL_PITCH_FT;
             if (fx < 1.0 || fy < 1.0) {
               const idx = cy * templeStride + cx;
               const cellBits = templeBits[idx];
@@ -482,20 +491,20 @@ export const GraphicalRendererEngine = {
               color32 = templeRunColorU32[0];
             }
           } else if (isFloor) {
-            const tx = (rx * INV_20) | 0;
-            const ty = (ry * INV_20) | 0;
-            const mx = rx - tx * 20;
-            const my = ry - ty * 20;
+            const tx = (rx * INV_TEMPLE_FLOOR) | 0;
+            const ty = (ry * INV_TEMPLE_FLOOR) | 0;
+            const mx = rx - tx * TEMPLE_SPECS.floorTileSize;
+            const my = ry - ty * TEMPLE_SPECS.floorTileSize;
             if (mx < 1.0 || my < 1.0) {
               color32 = COL_TEMPLE_FLOOR_GROUT;
             } else {
               color32 = ((tx + ty) & 1) === 0 ? COL_TEMPLE_FLOOR_LIGHT : COL_TEMPLE_FLOOR_DARK;
             }
           } else {
-            const tx = (rx * INV_40) | 0;
-            const ty = (ry * INV_40) | 0;
-            const mx = rx - tx * 40;
-            const my = ry - ty * 40;
+            const tx = (rx * INV_TEMPLE_CEIL) | 0;
+            const ty = (ry * INV_TEMPLE_CEIL) | 0;
+            const mx = rx - tx * TEMPLE_SPECS.ceilingTileSize;
+            const my = ry - ty * TEMPLE_SPECS.ceilingTileSize;
             if (mx < 1.2 || my < 1.2) {
               color32 = COL_TEMPLE_CEILING_GROUT;
             } else {

@@ -35,7 +35,10 @@ export const JettaRegistryEntry: {
     earColor: 'Red-Orange',
     innerEarColor: 'Peach',
     petDescription: "Petting Jetta's head. She closes her deep-blue eyes with delight!",
-    petSfxId: 5
+    petSfxId: 5,
+    spriteHeightPx: 42,
+    headRadiusPx: 20,
+    decorationColor: '#F59E0B'
   },
   description: JettaDescription
 };

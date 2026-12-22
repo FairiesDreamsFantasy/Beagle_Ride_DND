@@ -4,6 +4,7 @@
  */
 
 import { WorldRegistry } from '../../Registry/Building_Blocks/World/index';
+import { GameConfig } from '../../Registry/Config/index';
 import { TempleMazeData, isTempleWallAt } from '../../UI/Play_Area/templeMaze';
 import { TrigLUT } from '../Mathematics/LUT/Trig';
 import { GeometryModule } from '../Mathematics/Geometry/index';
@@ -77,11 +78,12 @@ export const MovementEngine = {
     const currentSizeY = currentRoomData.height;
     const doorMinX = currentRoomData.doorCenterX - currentRoomData.doorHalfWidth;
     const doorMaxX = currentRoomData.doorCenterX + currentRoomData.doorHalfWidth;
-    const wallMargin = 12;
+    const wallMargin = GameConfig.spatial.wallMarginFeet;
+    const portalOffset = GameConfig.spatial.portalEntryOffsetFeet;
 
     if (room === 'TEMPLE') {
       const distSq = GeometryModule.distanceSq2D(currentX, currentY, nextX, nextY);
-      const steps = distSq > 0 ? Math.max(1, Math.ceil(Math.sqrt(distSq) / 0.35)) : 1;
+      const steps = distSq > 0 ? Math.max(1, Math.ceil(Math.sqrt(distSq) / GameConfig.spatial.templeCcdStepFeet)) : 1;
       const invSteps = 1.0 / steps;
       const deltaX = nextX - currentX;
       const deltaY = nextY - currentY;
@@ -101,7 +103,7 @@ export const MovementEngine = {
         out.allowed = true;
         out.transition = 'PORCH';
         out.rx = WorldRegistry.rooms.PORCH.doorCenterX;
-        out.ry = WorldRegistry.rooms.PORCH.height - 15;
+        out.ry = WorldRegistry.rooms.PORCH.height - portalOffset;
         return out;
       }
 
@@ -133,14 +135,14 @@ export const MovementEngine = {
           out.allowed = true;
           out.transition = 'GARDEN';
           out.rx = nextX;
-          out.ry = WorldRegistry.rooms.GARDEN.height - 15;
+          out.ry = WorldRegistry.rooms.GARDEN.height - portalOffset;
           return out;
         }
         if (nextY > currentSizeY - wallMargin) {
           out.allowed = true;
           out.transition = 'PORCH';
           out.rx = nextX;
-          out.ry = 15;
+          out.ry = portalOffset;
           return out;
         }
       }
@@ -148,7 +150,7 @@ export const MovementEngine = {
         out.allowed = true;
         out.transition = 'FOYER';
         out.rx = nextX;
-        out.ry = 15;
+        out.ry = portalOffset;
         return out;
       }
       if (room === 'PORCH') {
@@ -156,14 +158,14 @@ export const MovementEngine = {
           out.allowed = true;
           out.transition = 'FOYER';
           out.rx = nextX;
-          out.ry = WorldRegistry.rooms.FOYER.height - 15;
+          out.ry = WorldRegistry.rooms.FOYER.height - portalOffset;
           return out;
         }
         if (nextY > currentSizeY - wallMargin) {
           out.allowed = true;
           out.transition = 'TEMPLE';
           out.rx = WorldRegistry.rooms.TEMPLE.doorCenterX;
-          out.ry = 15;
+          out.ry = portalOffset;
           return out;
         }
       }

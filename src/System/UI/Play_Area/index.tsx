@@ -21,6 +21,7 @@ import { PhysicsEngine, type JumpArcResult, type StrideEvaluationResult } from '
 import { GraphicalRendererEngine } from '../../Engine/Science/Graphical_Renderer/index';
 import { accessibilityGeneral } from '../../Accessibility/index';
 import { WorldRegistry } from '../../Registry/Building_Blocks/World/index';
+import { PlayAreaRegistry } from '../../Registry/Play_Area/index';
 import { MenuBar } from '../../Components/Menu_Bar/index';
 import { generateTempleMaze, type TempleMazeData } from './templeMaze';
 import { HardwareVirtualization, cpuUnit, ramUnit } from '../../Hardware_Virtualization/index';
@@ -41,21 +42,10 @@ import {
 
 const EMPTY_TEMPLE_MAZE: TempleMazeData = { wallBits: new Uint8Array(1), stride: 1 };
 
-const FOV_SCALE = 130;
-const VIRTUAL_WIDTH = 320;
-const VIRTUAL_HEIGHT = 180;
-const PORTAL_OVERLAY_COLORS: Record<'FOYER' | 'GARDEN' | 'PORCH' | 'TEMPLE', string> = {
-  FOYER: '#34D399',
-  GARDEN: '#F59E0B',
-  PORCH: '#FBBF24',
-  TEMPLE: '#60A5FA'
-};
-const BEAGLE_EXTRA_APPEARANCE: Record<BeagleId, { skin: string; decoration: string; height: number; headRadius: number }> = {
-  JETTA: { skin: '#FFDFC4', decoration: '#F59E0B', height: 42, headRadius: 20 },
-  ELSA: { skin: '#FFF176', decoration: '#CD7F32', height: 45, headRadius: 20 },
-  THELMA: { skin: '#FFCDD2', decoration: '#FFEB3B', height: 52, headRadius: 22 },
-  TINA: { skin: '#E1F5FE', decoration: '#FF9800', height: 42, headRadius: 20 }
-};
+const FOV_SCALE = GameConfig.viewport.fovScale;
+const VIRTUAL_WIDTH = PlayAreaRegistry.dimensions.renderWidth;
+const VIRTUAL_HEIGHT = PlayAreaRegistry.dimensions.renderHeight;
+const PORTAL_OVERLAY_COLORS = VisualAnimationColorPalette.portalOverlay;
 
 function getBeagleSpecsById(id: BeagleId) {
   return BeagleRegistry.find(b => b.id === id) || BeagleRegistry[0];
@@ -1123,19 +1113,18 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       );
 
       const paletteEntry = VisualAnimationColorPalette.beaglePalette[state.selectedBeagle] || VisualAnimationColorPalette.beaglePalette.JETTA;
-      const extraAppearance = BEAGLE_EXTRA_APPEARANCE[state.selectedBeagle] || BEAGLE_EXTRA_APPEARANCE.JETTA;
       const leanOffset = state.isLeaning ? 12 : 0;
       const barkHeadLift = state.barkTimer > 0 ? Math.sin((state.barkTimer / 25) * Math.PI) * 2.0 : 0;
-      const baseHeadY = VIRTUAL_HEIGHT - extraAppearance.height - (walkBob * 0.95) + (state.jumpZ * 1.12) + leanOffset - barkHeadLift;
+      const baseHeadY = VIRTUAL_HEIGHT - cachedBeagleSpecs.spriteHeightPx - (walkBob * 0.95) + (state.jumpZ * 1.12) + leanOffset - barkHeadLift;
 
       const coatColor = paletteEntry.coat;
       const saddleColor = paletteEntry.saddle;
-      const skinColor = extraAppearance.skin;
+      const skinColor = paletteEntry.skin;
       const earColor = paletteEntry.ear;
       const eyeColor = paletteEntry.eye;
       const collarColor = paletteEntry.collar;
-      const decorationColor = extraAppearance.decoration;
-      const headRadius = extraAppearance.headRadius;
+      const decorationColor = cachedBeagleSpecs.decorationColor || paletteEntry.decoration;
+      const headRadius = cachedBeagleSpecs.headRadiusPx;
       const scaleKey = spriteScale.toFixed(4);
 
       // 5A. Bake Torso & Saddle procedural gradient layer once per Beagle/Mode/Scale

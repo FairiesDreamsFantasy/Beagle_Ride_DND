@@ -58,6 +58,9 @@ export interface BeagleSpecs {
   innerEarColor: string;
   petDescription: string;
   petSfxId: number;
+  spriteHeightPx: number;
+  headRadiusPx: number;
+  decorationColor?: string;
 }
 
 export interface SoundVoice {

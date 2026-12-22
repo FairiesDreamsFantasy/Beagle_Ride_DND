@@ -36,7 +36,10 @@ export const ThelmaRegistryEntry: {
     earColor: 'Dark-brown',
     innerEarColor: 'Peach',
     petDescription: "You pet Thelma's thick fur by stroking from ears to neck.",
-    petSfxId: 16
+    petSfxId: 16,
+    spriteHeightPx: 52,
+    headRadiusPx: 22,
+    decorationColor: '#FFEB3B'
   },
   description: ThelmaDescription
 };

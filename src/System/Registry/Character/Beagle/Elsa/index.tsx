@@ -36,7 +36,10 @@ export const ElsaRegistryEntry: {
     earColor: 'Orange',
     innerEarColor: 'Pink',
     petDescription: "You pet Elsa's thick fur by stroking from ears to neck.",
-    petSfxId: 16
+    petSfxId: 16,
+    spriteHeightPx: 45,
+    headRadiusPx: 20,
+    decorationColor: '#CD7F32'
   },
   description: ElsaDescription
 };

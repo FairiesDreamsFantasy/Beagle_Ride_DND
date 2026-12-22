@@ -57,10 +57,16 @@ export const VisualAnimationColorPalette = {
    * Distinctive coat colors for registered Beagles.
    */
   beaglePalette: {
-    ELSA: { coat: '#FFEB3B', saddle: '#FF4081', ear: '#FF9800', collar: '#795548', eye: '#4B0082' },
-    THELMA: { coat: '#D32F2F', saddle: '#FFFFFF', ear: '#5D4037', collar: '#9C27B0', eye: '#8BC34A' },
-    TINA: { coat: '#B3E5FC', saddle: '#C2185B', ear: '#0D47A1', collar: '#4CAF50', eye: '#1B5E20' },
-    JETTA: { coat: '#FFFFFF', saddle: '#FF5722', ear: '#FF5722', collar: '#1E40AF', eye: '#1E3A8A' }
+    ELSA: { coat: '#FFEB3B', saddle: '#FF4081', ear: '#FF9800', collar: '#795548', eye: '#4B0082', skin: '#FFF176', decoration: '#CD7F32' },
+    THELMA: { coat: '#D32F2F', saddle: '#FFFFFF', ear: '#5D4037', collar: '#9C27B0', eye: '#8BC34A', skin: '#FFCDD2', decoration: '#FFEB3B' },
+    TINA: { coat: '#B3E5FC', saddle: '#C2185B', ear: '#0D47A1', collar: '#4CAF50', eye: '#1B5E20', skin: '#E1F5FE', decoration: '#FF9800' },
+    JETTA: { coat: '#FFFFFF', saddle: '#FF5722', ear: '#FF5722', collar: '#1E40AF', eye: '#1E3A8A', skin: '#FFDFC4', decoration: '#F59E0B' }
+  },
+  portalOverlay: {
+    FOYER: '#34D399',
+    GARDEN: '#F59E0B',
+    PORCH: '#FBBF24',
+    TEMPLE: '#60A5FA'
   }
 };
 

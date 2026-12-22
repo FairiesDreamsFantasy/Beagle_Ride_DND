@@ -18,8 +18,8 @@ export class FixedRingBuffer<T> {
   private count: number = 0;
 
   constructor(capacity: number) {
-    this.capacity = capacity;
-    this.buffer = new Array(capacity).fill(null);
+    this.capacity = Math.max(1, capacity | 0);
+    this.buffer = new Array(this.capacity).fill(null);
   }
 
   public push(item: T): boolean {
@@ -78,16 +78,17 @@ export class CPPController {
    * Acquire a pre-allocated typed buffer from an RAII pool (avoids GC churn).
    */
   public acquireBuffer(poolName: string, byteLength: number): ArrayBuffer {
+    const safeBytes = Math.max(0, byteLength | 0);
     let pool = this.activePools.get(poolName);
     if (!pool) {
       pool = [];
       this.activePools.set(poolName, pool);
     }
     const existing = pool.pop();
-    if (existing && existing.byteLength >= byteLength) {
+    if (existing && existing.byteLength >= safeBytes) {
       return existing;
     }
-    return new ArrayBuffer(byteLength);
+    return new ArrayBuffer(safeBytes);
   }
 
   /**

@@ -9,6 +9,7 @@ export * from './3.5MM/index';
 export * from './AV/index';
 export * from './S-Video/index';
 
+import { DEFAULT_ANALOG_AGGREGATE } from './General/index';
 import { vgaOutputController } from './VGA/index';
 import { audio35mmOutputController } from './3.5MM/index';
 import { avOutputController } from './AV/index';
@@ -20,8 +21,17 @@ export class AnalogOutputSubsystem {
       vgaOutputController.getStatus(),
       audio35mmOutputController.getStatus(),
       avOutputController.getStatus(),
-      sVideoOutputController.getStatus()
+      sVideoOutputController.getStatus(),
     ];
+  }
+
+  public getDiagnostics() {
+    const ports = this.getAllAnalogPorts();
+    return {
+      aggregateConfig: DEFAULT_ANALOG_AGGREGATE,
+      activePortCount: ports.filter(p => p.active).length,
+      ports,
+    };
   }
 }
 

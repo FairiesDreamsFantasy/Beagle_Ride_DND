@@ -10,6 +10,7 @@
 
 import { Position } from '@/src/types';
 import { WorldRegistry } from '../../../../Registry/Building_Blocks/World/index';
+import { GameConfig } from '../../../../Registry/Config/index';
 import { FlooringBuildingBlocks } from '../../../../Building_Blocks/Flooring/index';
 
 export interface SpatialBoundaryAnalysis {
@@ -31,7 +32,7 @@ export interface BuildingBlockAITelemetry extends SpatialBoundaryAnalysis {
   recommendedLodTier: 0 | 1 | 2;
 }
 
-const SPATIAL_BUCKET_SIZE_FEET = 40; // Matches SpatialHashIndexer & Foyer floor tile geometry
+const SPATIAL_BUCKET_SIZE_FEET = GameConfig.spatial.spatialBucketSizeFeet;
 
 /**
  * Building Blocks AI Intelligence Engine.
@@ -47,8 +48,9 @@ export const InGameAIBuildingBlocksCategoryEngine = {
     position: Position;
     activeRoom: 'FOYER' | 'PORCH' | 'GARDEN' | 'TEMPLE';
   }): SpatialBoundaryAnalysis => {
+    const spec = WorldRegistry.rooms[params.activeRoom] || WorldRegistry.rooms.FOYER;
     const out: SpatialBoundaryAnalysis = {
-      roomDimensions: { widthFeet: 800, lengthFeet: 800 },
+      roomDimensions: { widthFeet: spec.width, lengthFeet: spec.height },
       distancesToWallsFeet: { north: 0, east: 0, south: 0, west: 0 },
       nearestWallDistanceFeet: 0,
       nearestWallDirection: 'North Wall',

@@ -28,16 +28,19 @@ export class VisualsAssemblyCPPController {
    * RAII-style buffer acquisition. Prevents GC spikes by reusing typed arrays.
    */
   public acquireBuffer(key: string, size: number): Uint32Array {
+    const safeSize = Math.max(0, size | 0);
     let pool = this.bufferPool.get(key);
     if (!pool) {
       pool = [];
       this.bufferPool.set(key, pool);
     }
     const buf = pool.pop();
-    if (buf && buf.byteLength >= size * 4) {
-      return new Uint32Array(buf, 0, size);
+    if (buf && buf.byteLength >= safeSize * 4 && (buf.byteLength & 3) === 0) {
+      const view = new Uint32Array(buf, 0, safeSize);
+      view.fill(0);
+      return view;
     }
-    return new Uint32Array(size);
+    return new Uint32Array(safeSize);
   }
 
   /**
@@ -98,13 +101,14 @@ export class VisualsAssemblyCPPController {
     screenWidth: number, 
     screenHeight: number
   ): void {
-    if (y < 0 || y >= screenHeight) return;
-    const x0 = Math.max(0, Math.min(screenWidth - 1, Math.floor(xStart)));
-    const x1 = Math.max(0, Math.min(screenWidth - 1, Math.floor(xEnd)));
-    const rowOffset = y * screenWidth;
-    for (let x = x0; x <= x1; x++) {
-      pixelBuffer[rowOffset + x] = color32;
-    }
+    const iy = Math.floor(y);
+    if (iy < 0 || iy >= screenHeight || screenWidth <= 0) return;
+    const raw0 = Math.floor(xStart);
+    const raw1 = Math.floor(xEnd);
+    const x0 = Math.max(0, Math.min(screenWidth - 1, raw0 < raw1 ? raw0 : raw1));
+    const x1 = Math.max(0, Math.min(screenWidth - 1, raw0 < raw1 ? raw1 : raw0));
+    const rowOffset = iy * screenWidth;
+    pixelBuffer.fill(color32 >>> 0, rowOffset + x0, rowOffset + x1 + 1);
   }
 }
 

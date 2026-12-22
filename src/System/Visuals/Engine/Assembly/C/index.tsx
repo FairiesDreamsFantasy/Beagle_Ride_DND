@@ -5,6 +5,7 @@
 
 export * from "./General/index";
 import { CConfig, DEFAULT_C_CONFIG } from "./General/index";
+import { GameConfig } from "../../../../Registry/Config/index";
 
 /**
  * High-Performance Visuals C-Engine.
@@ -56,8 +57,14 @@ export class VisualsAssemblyCController {
   /**
    * Projects a 3D point onto a 2D viewport using homogeneous perspective division.
    */
-  public projectPoint(v: { x: number; y: number; z: number }, focalLength: number, cx: number, cy: number): { x: number; y: number; scale: number } {
-    const depth = v.z + 500; // Camera distance offset
+  public projectPoint(
+    v: { x: number; y: number; z: number },
+    focalLength: number,
+    cx: number,
+    cy: number,
+    cameraDistance: number = GameConfig.viewport.defaultCameraDistance
+  ): { x: number; y: number; scale: number } {
+    const depth = v.z + cameraDistance;
     if (depth <= 0.1) return { x: 0, y: 0, scale: 0 };
     const scale = focalLength / depth;
     return {

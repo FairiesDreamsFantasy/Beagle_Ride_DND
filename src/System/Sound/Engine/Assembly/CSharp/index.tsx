@@ -5,6 +5,7 @@
 
 export * from "./General/index";
 import { CSharpConfig, DEFAULT_CSHARP_CONFIG } from "./General/index";
+import { GameConfig } from "../../../../Registry/Config/index";
 
 export interface AudioVoiceChannel {
   voiceId: number;
@@ -21,13 +22,13 @@ export interface AudioVoiceChannel {
 export class SoundAssemblyCSharpController {
   private config: CSharpConfig = { ...DEFAULT_CSHARP_CONFIG };
   private voiceSlots: AudioVoiceChannel[] = [];
-  private readonly MAX_VOICES = 16;
+  private readonly MAX_VOICES = GameConfig.audio.maxPolyphonyVoices;
 
   constructor() {
     for (let i = 0; i < this.MAX_VOICES; i++) {
       this.voiceSlots.push({
         voiceId: i,
-        frequency: 440,
+        frequency: GameConfig.audio.referenceFrequencyHz,
         gain: 0,
         pan: 0,
         isActive: false

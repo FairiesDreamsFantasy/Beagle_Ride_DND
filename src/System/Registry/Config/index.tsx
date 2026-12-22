@@ -33,5 +33,19 @@ export const GameConfig = {
     burstSpeed: 3.2,
     gravity: 0.12,
     jumpInitialVelocity: 1.6
+  },
+  spatial: {
+    wallMarginFeet: 12,
+    portalEntryOffsetFeet: 15,
+    templeCcdStepFeet: 0.35,
+    spatialBucketSizeFeet: 40
+  },
+  viewport: {
+    fovScale: 130,
+    defaultCameraDistance: 500
+  },
+  audio: {
+    maxPolyphonyVoices: 16,
+    referenceFrequencyHz: 440
   }
 };

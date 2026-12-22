@@ -38,11 +38,37 @@ export class WebAssemblyController {
     }
   }
 
+  public validateWasmHeader(bytes: Uint8Array): boolean {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x00 &&
+      bytes[1] === 0x61 &&
+      bytes[2] === 0x73 &&
+      bytes[3] === 0x6d &&
+      bytes[4] === 0x01 &&
+      bytes[5] === 0x00 &&
+      bytes[6] === 0x00 &&
+      bytes[7] === 0x00
+    );
+  }
+
   /**
-   * Fast byte copy between typed arrays.
+   * Fast bounds-safe byte copy between typed arrays.
    */
   public memoryCopy(dest: Uint8Array, destOffset: number, src: Uint8Array, srcOffset: number, length: number): void {
-    dest.set(src.subarray(srcOffset, srcOffset + length), destOffset);
+    const safeSrcOff = Math.max(0, srcOffset | 0);
+    const safeDestOff = Math.max(0, destOffset | 0);
+    const safeLen = Math.max(0, Math.min(length | 0, src.length - safeSrcOff, dest.length - safeDestOff));
+    if (safeLen <= 0) return;
+    dest.set(src.subarray(safeSrcOff, safeSrcOff + safeLen), safeDestOff);
+  }
+
+  public getLinearViewU8(): Uint8Array | null {
+    return this.linearMemory ? new Uint8Array(this.linearMemory.buffer) : null;
+  }
+
+  public getLinearViewF32(): Float32Array | null {
+    return this.linearMemory ? new Float32Array(this.linearMemory.buffer) : null;
   }
 }
 

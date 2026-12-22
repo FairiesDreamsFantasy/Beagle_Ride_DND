@@ -12,17 +12,17 @@ import { GOConfig, DEFAULT_GO_CONFIG } from "./General/index";
  */
 export class GOController {
   private config: GOConfig = { ...DEFAULT_GO_CONFIG };
-  private channels: Map<string, any[]> = new Map();
+  private channels: Map<string, { queue: unknown[]; capacity: number }> = new Map();
 
   public getStatus() {
-    return { module: "GO", active: true, config: this.config };
+    return { module: "GO", active: true, config: this.config, activeChannels: this.channels.size };
   }
 
   /**
    * Make a buffered channel: make(chan T, capacity).
    */
-  public makeChan<T>(name: string, capacity: number = 16): string {
-    this.channels.set(name, []);
+  public makeChan(name: string, capacity: number = 16): string {
+    this.channels.set(name, { queue: [], capacity: Math.max(1, capacity | 0) });
     return name;
   }
 
@@ -30,9 +30,9 @@ export class GOController {
    * Non-blocking send: ch <- val.
    */
   public send<T>(name: string, val: T): boolean {
-    const queue = this.channels.get(name);
-    if (!queue || queue.length >= 32) return false;
-    queue.push(val);
+    const ch = this.channels.get(name);
+    if (!ch || ch.queue.length >= ch.capacity) return false;
+    ch.queue.push(val);
     return true;
   }
 
@@ -40,11 +40,11 @@ export class GOController {
    * Non-blocking receive: <-ch.
    */
   public recv<T>(name: string): { val: T | null; ok: boolean } {
-    const queue = this.channels.get(name);
-    if (!queue || queue.length === 0) {
+    const ch = this.channels.get(name);
+    if (!ch || ch.queue.length === 0) {
       return { val: null, ok: false };
     }
-    return { val: queue.shift() as T, ok: true };
+    return { val: ch.queue.shift() as T, ok: true };
   }
 }
 
