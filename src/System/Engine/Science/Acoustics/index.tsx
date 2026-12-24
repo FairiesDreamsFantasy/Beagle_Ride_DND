@@ -15,6 +15,7 @@ import {
   type SurfaceAcousticMaterial,
   type AcousticSurfaceMaterialId
 } from './General/index';
+import { xLController as soundXlKernel } from '../../../Sound/Engine/XL/index';
 
 export type RoomId = keyof typeof WorldRegistry.rooms;
 
@@ -115,13 +116,13 @@ function buildRoomProfile(
   const airAttenuationDbPerM = computeISO9613AirAttenuationDbPerM(material.wetDampingCutoffHz);
   const rt60Sec = computeEyringRT60(volumeM3, surfaceAreaM2, meanAbsorption, airAttenuationDbPerM);
 
-  // Derive feedback gain g = 10^(-3 * delay / RT60) so recursive delay decay matches physical RT60
+  // Derive feedback gain g = 10^(-60 * delay / (20 * RT60)) via Sound/Engine/XL dbToLinear
   const safeDelaySec = clamp(
     targetEarlyDelaySec,
     AcousticsGeneralConfig.minEarlyReflectionDelaySec,
     AcousticsGeneralConfig.maxEarlyReflectionDelaySec
   );
-  const physicalFeedback = Math.pow(10, (-3 * safeDelaySec) / rt60Sec);
+  const physicalFeedback = soundXlKernel.dbToLinear((-60 * safeDelaySec) / rt60Sec);
   const feedbackGain = clamp(physicalFeedback, isIndoor ? 0.24 : 0.08, maxFeedback);
   const wetSendGain = clamp((1 - meanAbsorption) * wetSendScale, 0.06, 0.92);
 

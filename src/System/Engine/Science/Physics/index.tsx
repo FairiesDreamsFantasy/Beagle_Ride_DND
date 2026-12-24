@@ -7,6 +7,9 @@ export * from './General/index';
 import { TrigLUT } from '../../Mathematics/LUT/Trig';
 import { CalculusModule } from '../../Mathematics/Calculus/index';
 import { AlgebraModule } from '../../Mathematics/Algebra/index';
+import { webAssemblyController } from '../../Assembly/Web_Assembly/index';
+
+const coreWasmMath = webAssemblyController.getCoreMathExports();
 
 export interface JumpArcResult {
   nextZ: number;
@@ -54,7 +57,9 @@ export const PhysicsEngine = {
     }
 
     const nextVelocity = velocity - gravity * dtScale;
-    const nextZ = currentZ + (velocity + nextVelocity) * 0.5 * dtScale;
+    const nextZ = coreWasmMath
+      ? coreWasmMath.trapezoidalPosF32(currentZ, velocity, nextVelocity, dtScale)
+      : currentZ + (velocity + nextVelocity) * 0.5 * dtScale;
 
     if (nextZ <= 0) {
       out.nextZ = 0;

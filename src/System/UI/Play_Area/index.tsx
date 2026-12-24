@@ -33,6 +33,11 @@ import { VisualAnimationGeometry } from '../../Visuals/Animations/Geometry/index
 import { VisualAnimationEngine } from '../../Visuals/Animations/Engine/index';
 import { VisualAnimationColorPalette } from '../../Visuals/Animations/Color_Palette/index';
 import { InGameAIVisualsEngine, type VisualAIState } from '../../AI/in-Game/Category/Visuals/index';
+import { visualsAssemblyWebAssemblyController } from '../../Visuals/Engine/Assembly/Web_Assembly/index';
+import { webAssemblyController } from '../../Engine/Assembly/Web_Assembly/index';
+import { basicController as inputBasicKernel } from '../../Keyboards_and_Controllers/Engine/Basic/index';
+import { cotlinController as inputCotlinKernel } from '../../Keyboards_and_Controllers/Engine/Cotlin/index';
+import { swiftController as inputSwiftKernel } from '../../Keyboards_and_Controllers/Engine/Swift/index';
 import {
   PlayAreaTelemetryChannel,
   HeaderCompassDial,
@@ -40,6 +45,7 @@ import {
   TelemetryHud
 } from './PlayAreaHud';
 
+const coreWasmMath = webAssemblyController.getCoreMathExports();
 const EMPTY_TEMPLE_MAZE: TempleMazeData = { wallBits: new Uint8Array(1), stride: 1 };
 
 const FOV_SCALE = GameConfig.viewport.fovScale;
@@ -309,6 +315,7 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       // Wake render loop on any game interaction key
       wakeLoopRef.current?.();
 
+      inputBasicKernel.setKeyDown(e.key, true);
       // Handle other main gameplay keys
       switch (e.key) {
         case 'ArrowUp':
@@ -398,20 +405,12 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         case 'a':
         case 'A': {
           const now = Date.now();
-          state.lastAPressTimes.push(now);
-          if (state.lastAPressTimes.length > 3) {
-            state.lastAPressTimes.shift();
-          }
-          if (state.lastAPressTimes.length === 3) {
-            const first = state.lastAPressTimes[0];
-            const last = state.lastAPressTimes[2];
-            if (last - first < 1000) {
-              state.lastAPressTimes = [];
-              const placeName = state.room === 'FOYER' ? 'Foyer' : (state.room === 'GARDEN' ? 'Garden' : (state.room === 'PORCH' ? 'Front Porch' : 'Temple of Hayana'));
-              const direction = getDirectionName(state.targetAngle);
-              const dirTitleCase = direction.charAt(0).toUpperCase() + direction.slice(1).toLowerCase();
-              speak(`You are at ${Math.round(state.x)}, ${Math.round(state.y)} of ${placeName}, facing ${dirTitleCase}.`, true);
-            }
+          if (inputCotlinKernel.recordTap('A', now, 3, 1000)) {
+            state.lastAPressTimes = [];
+            const placeName = state.room === 'FOYER' ? 'Foyer' : (state.room === 'GARDEN' ? 'Garden' : (state.room === 'PORCH' ? 'Front Porch' : 'Temple of Hayana'));
+            const direction = getDirectionName(state.targetAngle);
+            const dirTitleCase = direction.charAt(0).toUpperCase() + direction.slice(1).toLowerCase();
+            speak(`You are at ${Math.round(state.x)}, ${Math.round(state.y)} of ${placeName}, facing ${dirTitleCase}.`, true);
           }
           e.preventDefault();
           break;
@@ -448,14 +447,14 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       }
 
       const state = stateRef.current;
+      inputBasicKernel.setKeyDown(e.key, false);
       if (e.key === 'Shift') {
         state.isShiftPressed = false;
       }
       switch (e.key) {
         case 'ArrowUp':
           if (state.isMovingForward) {
-            const duration = Date.now() - state.upKeyStartTime;
-            if (duration < 200) { // Short tap threshold
+            if (inputSwiftKernel.classifyHoldDuration(state.upKeyStartTime, Date.now(), 200) === 'TAP_BURST') {
               state.isBursting = true;
               state.burstTimer = 12; // 12 frames of precision burst
             }
@@ -583,9 +582,11 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
     canvas.width = renderWidth;
     canvas.height = renderHeight;
 
-    // Allocate ONE page-aligned RAM slab upfront (~512 KiB) shared across ALL window sizes with 0 heap growth
+    // Bind ONE zero-copy page-aligned WebAssembly.Memory slab upfront (~576 KiB) shared across ALL window sizes with 0 heap growth
     const maxSlabBytes = VisualAnimationEngine.WebAssembly.computePageAlignedBytes(129600, 4);
-    const framebufferSlab = ramUnit.acquire(maxSlabBytes);
+    const wasmSlab = visualsAssemblyWebAssemblyController.acquireSharedLinearBuffer(maxSlabBytes);
+    const isWasmFramebuffer = wasmSlab !== null;
+    const framebufferSlab = wasmSlab ?? ramUnit.acquire(maxSlabBytes);
 
     const bindFramebufferView = (w: number, h: number) => {
       const pixelCount = Math.min(w * h, Math.floor(framebufferSlab.byteLength / 4));
@@ -780,7 +781,9 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
         state.currentAngle = state.targetAngle;
       } else {
         const turnAlpha = 1 - Math.pow(1 - 0.14, dtScale);
-        state.currentAngle += diff * turnAlpha;
+        state.currentAngle = coreWasmMath
+          ? coreWasmMath.dampingStepF32(state.currentAngle, state.currentAngle + diff, turnAlpha)
+          : state.currentAngle + diff * turnAlpha;
       }
 
       // Normalize currentAngle to 0-360
@@ -1527,7 +1530,10 @@ export default function PlayArea({ onBack: _onBack, selectedBeagle, selectedRide
       }
       if (resizeObserver) resizeObserver.disconnect();
       window.removeEventListener('resize', measureContainer);
-      ramUnit.release(framebufferSlab);
+      inputBasicKernel.clearAll();
+      if (!isWasmFramebuffer) {
+        ramUnit.release(framebufferSlab);
+      }
     };
   }, []); // Stable mount lifecycle: reads live settings via stateRef without rebuilding canvas/RAM slab
 

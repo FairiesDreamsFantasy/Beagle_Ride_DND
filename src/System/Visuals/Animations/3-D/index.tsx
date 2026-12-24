@@ -5,6 +5,11 @@
 
 import { TrigLUT } from '../../../Engine/Mathematics/LUT/Trig';
 import { ReciprocalDyLUT, RECIPROCAL_LUT_SIZE } from '../../../Engine/Mathematics/LUT/Shading';
+import { webAssemblyController } from '../../../Engine/Assembly/Web_Assembly/index';
+import { pHPController as visualsPhpKernel } from '../../Engine/PHP/index';
+import { cotlinController as visualsCotlinKernel } from '../../Engine/Cotlin/index';
+
+const coreWasmMath = webAssemblyController.getCoreMathExports();
 
 export interface Vector3D {
   x: number;
@@ -125,13 +130,14 @@ export const VisualAnimation3D = {
     ly: number = -0.62,
     lz: number = 0.68
   ): { diffuse: number; specular: number; rim: number } {
-    const nDotL = nx * lx + ny * ly + nz * lz;
+    const nDotL = coreWasmMath ? coreWasmMath.dot3F32(nx, ny, nz, lx, ly, lz) : (nx * lx + ny * ly + nz * lz);
     const diffuse = nDotL > 0 ? nDotL : 0;
     const hx = lx;
     const hy = ly;
     const hz = lz + 1.0;
     const invH = 1.0 / Math.sqrt(hx * hx + hy * hy + hz * hz);
-    const nDotH = Math.max(0, (nx * hx + ny * hy + nz * hz) * invH);
+    const rawNDotH = coreWasmMath ? coreWasmMath.dot3F32(nx, ny, nz, hx, hy, hz) : (nx * hx + ny * hy + nz * hz);
+    const nDotH = Math.max(0, rawNDotH * invH);
     const spec2 = nDotH * nDotH;
     out.diffuse = diffuse;
     out.specular = spec2 * spec2 * spec2 * spec2;
@@ -143,12 +149,11 @@ export const VisualAnimation3D = {
    * Modulates an #RRGGBB hex color by an N64-style lighting scalar [0.35 .. 1.35] for Simulated 3-D depth.
    */
   shadeHexColor(hex: string, factor: number): string {
-    const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
-    if (clean.length !== 6) return hex;
-    const num = parseInt(clean, 16);
-    const r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 0xFF) * factor)));
-    const g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 0xFF) * factor)));
-    const b = Math.max(0, Math.min(255, Math.round((num & 0xFF) * factor)));
+    const rgb = visualsPhpKernel.parseHexRgb(hex);
+    if (!rgb) return hex;
+    const r = visualsCotlinKernel.clampByte(rgb.r * factor);
+    const g = visualsCotlinKernel.clampByte(rgb.g * factor);
+    const b = visualsCotlinKernel.clampByte(rgb.b * factor);
     return `rgb(${r},${g},${b})`;
   },
 
@@ -269,8 +274,9 @@ export const VisualAnimation3D = {
       return out;
     }
 
-    const screenX = (screenWidth * 0.5) + (rotX * focalLength) / rotY;
-    const screenY = horizonRow - (dz * focalLength) / rotY;
+    const scale = coreWasmMath ? coreWasmMath.projectScaleF32(focalLength, rotY) : (focalLength / rotY);
+    const screenX = (screenWidth * 0.5) + rotX * scale;
+    const screenY = horizonRow - dz * scale;
     out.screenX = screenX;
     out.screenY = screenY;
     out.depth = rotY;

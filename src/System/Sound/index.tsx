@@ -27,6 +27,9 @@ import { FrontPorch } from '../../House/Front_Porch/index';
 import { Garden } from '../../House/Garden/index';
 import { soundCardUnit } from '../Hardware_Virtualization/Sound_Card/index';
 import { AcousticsEngine } from '../Engine/Science/Acoustics/index';
+import { dspEngine } from './DSP/index';
+import { cotlinController as soundCotlinKernel } from './Engine/Cotlin/index';
+import { threeJSController as sound3DJskernel, type SpatialAudioSolution } from './Engine/3-DJS/index';
 
 export const SFX_VOICES: SoundVoice[] = Array.from({ length: 32 }, (_, i) => {
   return {
@@ -93,7 +96,7 @@ class SynthesizerEngine {
     return this.getChannelVolume('sfx');
   }
 
-  // Shared 1.0s cached white-noise AudioBuffer reused across all noise-based SFX with zero per-step allocation
+  // Shared 1.0s cached white-noise AudioBuffer conditioned via compiled WebAssembly DSP kernel (DC-blocked & soft-limited once)
   private getWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (!this.whiteNoiseBuffer || this.whiteNoiseBuffer.sampleRate !== ctx.sampleRate) {
       const length = Math.max(1, Math.floor(ctx.sampleRate * 1.0));
@@ -102,6 +105,9 @@ class SynthesizerEngine {
       for (let i = 0; i < length; i++) {
         data[i] = Math.random() * 2 - 1;
       }
+      dspEngine.reset();
+      const conditioned = dspEngine.process(data, 0.95, ctx.sampleRate);
+      data.set(conditioned);
       this.whiteNoiseBuffer = buffer;
     }
     return this.whiteNoiseBuffer;
@@ -256,7 +262,17 @@ class SynthesizerEngine {
   }
 
   public setVolume(vol: number) {
-    this.rawVolume = Math.max(0, Math.min(1, vol));
+    this.rawVolume = soundCotlinKernel.coerceGain(vol, 0.25);
+  }
+
+  public computeSpatialAudio(
+    listenerX: number,
+    listenerZ: number,
+    listenerYawRad: number,
+    sourceX: number,
+    sourceZ: number
+  ): SpatialAudioSolution {
+    return sound3DJskernel.computeSpatialAudio(listenerX, listenerZ, listenerYawRad, sourceX, sourceZ);
   }
 
   public setMute(mute: boolean) {

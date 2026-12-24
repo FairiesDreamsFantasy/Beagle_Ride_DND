@@ -37,3 +37,29 @@ Vector3Fixed rotate_y_3d(Vector3Fixed point, int32_t angle_degrees) {
     result.z = -FIXED_MULT(point.x, sin_val) + FIXED_MULT(point.z, cos_val);
     return result;
 }
+
+int32_t spatial_bucket_i32(float coord_ft, float inv_bucket_size) {
+    return (int32_t)floorf(coord_ft * inv_bucket_size);
+}
+
+float trapezoidal_pos_f32(float pos, float vel, float next_vel, float dt_scale) {
+    return pos + (vel + next_vel) * 0.5f * dt_scale;
+}
+
+void apply_row_fog_abgr32(
+    uint32_t *row_pixels,
+    uint32_t pixel_count,
+    uint32_t fog_vis_256,
+    uint32_t fog_r_weighted,
+    uint32_t fog_g_weighted,
+    uint32_t fog_b_weighted
+) {
+    if (!row_pixels || pixel_count == 0) return;
+    for (uint32_t i = 0; i < pixel_count; i++) {
+        uint32_t px = row_pixels[i];
+        uint32_t r = (((px & 0xFFu) * fog_vis_256 + fog_r_weighted) >> 8) & 0xFFu;
+        uint32_t g = ((((px >> 8) & 0xFFu) * fog_vis_256 + fog_g_weighted) >> 8) & 0xFFu;
+        uint32_t b = ((((px >> 16) & 0xFFu) * fog_vis_256 + fog_b_weighted) >> 8) & 0xFFu;
+        row_pixels[i] = 0xFF000000u | (b << 16) | (g << 8) | r;
+    }
+}

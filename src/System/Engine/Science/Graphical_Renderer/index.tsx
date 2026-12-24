@@ -21,6 +21,7 @@ import {
   TEMPLE_H_WALL_BIT,
   TEMPLE_V_WALL_BIT
 } from '../../../UI/Play_Area/templeMaze';
+import { visualsAssemblyWebAssemblyController } from '../../../Visuals/Engine/Assembly/Web_Assembly/index';
 
 export interface PerspectiveScanlineParameters {
   renderWidth: number;
@@ -235,6 +236,8 @@ export const GraphicalRendererEngine = {
     const COL_TEMPLE_CEILING_DARK = BlockTexturePalette.TEMPLE_CEILING_DARK;
     const COL_TEMPLE_GATE_LINTEL = BlockTexturePalette.TEMPLE_GATE_LINTEL;
 
+    const useWasmKernel = visualsAssemblyWebAssemblyController.isBackedByWasmMemory(data32.buffer);
+
     for (let sy = 0; sy < renderHeight; sy++) {
       const hasStepping = VisualAnimation3D.computeScanlineSteppingInto(
         scanlineScratch,
@@ -251,7 +254,9 @@ export const GraphicalRendererEngine = {
         ceilingHeight
       );
       if (!hasStepping) {
-        data32.fill(COL_VOID_BLACK, sy * renderWidth, (sy + 1) * renderWidth);
+        if (!useWasmKernel || !visualsAssemblyWebAssemblyController.fillRowSpan(data32, sy * renderWidth, renderWidth, COL_VOID_BLACK)) {
+          data32.fill(COL_VOID_BLACK, sy * renderWidth, (sy + 1) * renderWidth);
+        }
         continue;
       }
 
@@ -293,7 +298,49 @@ export const GraphicalRendererEngine = {
           endRx >= 0 && endRx <= foyerW && endRy >= 0 && endRy <= foyerH;
 
         if (rowInsideFoyer) {
-          if (isFloor) {
+          if (useWasmKernel) {
+            if (isFloor) {
+              visualsAssemblyWebAssemblyController.rasterFoyerFloorRowWasm(
+                data32,
+                rowOffset,
+                renderWidth,
+                rx,
+                ry,
+                stepX,
+                stepY,
+                INV_40,
+                FOYER_SPECS.floorTileSize,
+                COL_FOYER_TILE_BLUE,
+                COL_FOYER_TILE_BLUE_BEVEL,
+                COL_FOYER_TILE_GREEN,
+                COL_FOYER_TILE_GREEN_BEVEL
+              );
+            } else {
+              visualsAssemblyWebAssemblyController.rasterFoyerCeilRowWasm(
+                data32,
+                rowOffset,
+                renderWidth,
+                rx,
+                ry,
+                stepX,
+                stepY,
+                INV_80,
+                COL_FOYER_CEILING_LIGHT,
+                COL_FOYER_CEILING_ALT
+              );
+            }
+            if (applyRowFog) {
+              visualsAssemblyWebAssemblyController.applyRowFog(
+                data32,
+                rowOffset,
+                renderWidth,
+                fogVis256,
+                fogRWeighted,
+                fogGWeighted,
+                fogBWeighted
+              );
+            }
+          } else if (isFloor) {
             for (let sx = 0; sx < renderWidth; sx++) {
               const tx = (rx * INV_40) | 0;
               const ty = (ry * INV_40) | 0;
@@ -360,7 +407,7 @@ export const GraphicalRendererEngine = {
                 ? COL_FOYER_CEILING_LIGHT
                 : COL_FOYER_CEILING_ALT;
             }
-            if (applyRowFog) {
+            if (applyRowFog && !useWasmKernel) {
               const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
               const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
               const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
@@ -369,6 +416,17 @@ export const GraphicalRendererEngine = {
             data32[rowOffset + sx] = color32;
             rx += stepX;
             ry += stepY;
+          }
+          if (applyRowFog && useWasmKernel) {
+            visualsAssemblyWebAssemblyController.applyRowFog(
+              data32,
+              rowOffset,
+              renderWidth,
+              fogVis256,
+              fogRWeighted,
+              fogGWeighted,
+              fogBWeighted
+            );
           }
         }
       } else if (room === 'GARDEN') {
@@ -382,7 +440,9 @@ export const GraphicalRendererEngine = {
             rx >= 0 && rx <= gardenW && ry >= 0 && ry <= gardenH &&
             endRx >= 0 && endRx <= gardenW && endRy >= 0 && endRy <= gardenH
           ) {
-            data32.fill(rowGardenSky32, rowOffset, rowOffset + renderWidth);
+            if (!useWasmKernel || !visualsAssemblyWebAssemblyController.fillRowSpan(data32, rowOffset, renderWidth, rowGardenSky32)) {
+              data32.fill(rowGardenSky32, rowOffset, rowOffset + renderWidth);
+            }
             continue;
           }
         }
@@ -424,7 +484,7 @@ export const GraphicalRendererEngine = {
             }
             color32 = currentGrassColor32;
           }
-          if (applyRowFog) {
+          if (applyRowFog && !useWasmKernel) {
             const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
             const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
             const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
@@ -433,6 +493,17 @@ export const GraphicalRendererEngine = {
           data32[rowOffset + sx] = color32;
           rx += stepX;
           ry += stepY;
+        }
+        if (applyRowFog && useWasmKernel) {
+          visualsAssemblyWebAssemblyController.applyRowFog(
+            data32,
+            rowOffset,
+            renderWidth,
+            fogVis256,
+            fogRWeighted,
+            fogGWeighted,
+            fogBWeighted
+          );
         }
         gardenRunCache.lastTx = lastGardenTx;
         gardenRunCache.lastTy = lastGardenTy;
@@ -511,7 +582,7 @@ export const GraphicalRendererEngine = {
               color32 = ((tx + ty) & 1) === 0 ? COL_TEMPLE_CEILING_LIGHT : COL_TEMPLE_CEILING_DARK;
             }
           }
-          if (applyRowFog) {
+          if (applyRowFog && !useWasmKernel) {
             const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
             const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
             const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
@@ -520,6 +591,17 @@ export const GraphicalRendererEngine = {
           data32[rowOffset + sx] = color32;
           rx += stepX;
           ry += stepY;
+        }
+        if (applyRowFog && useWasmKernel) {
+          visualsAssemblyWebAssemblyController.applyRowFog(
+            data32,
+            rowOffset,
+            renderWidth,
+            fogVis256,
+            fogRWeighted,
+            fogGWeighted,
+            fogBWeighted
+          );
         }
       } else {
         const porchW = PORCH_SPECS.width;
@@ -566,7 +648,7 @@ export const GraphicalRendererEngine = {
               color32 = (((ry * INV_15) | 0) & 1) === 0 ? COL_PORCH_CEILING_LIGHT : COL_PORCH_CEILING_DARK;
             }
           }
-          if (applyRowFog) {
+          if (applyRowFog && !useWasmKernel) {
             const r = (((color32 & 0xFF) * fogVis256 + fogRWeighted) >> 8) & 0xFF;
             const g = ((((color32 >> 8) & 0xFF) * fogVis256 + fogGWeighted) >> 8) & 0xFF;
             const b = ((((color32 >> 16) & 0xFF) * fogVis256 + fogBWeighted) >> 8) & 0xFF;
@@ -575,6 +657,17 @@ export const GraphicalRendererEngine = {
           data32[rowOffset + sx] = color32;
           rx += stepX;
           ry += stepY;
+        }
+        if (applyRowFog && useWasmKernel) {
+          visualsAssemblyWebAssemblyController.applyRowFog(
+            data32,
+            rowOffset,
+            renderWidth,
+            fogVis256,
+            fogRWeighted,
+            fogGWeighted,
+            fogBWeighted
+          );
         }
       }
     }
